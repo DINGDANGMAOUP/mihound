@@ -1,55 +1,95 @@
-use crate::{print_info, print_success, print_table, VersionAction};
-use mihound::{Channel, MihomoHome};
+use crate::{
+    commands::VersionAction,
+    output::{print_info, print_json, print_success, print_table},
+};
+use mihound::{core::validate_version_name, Channel, MihomoHome, VersionInfo};
+use serde_json::json;
 
-pub async fn handle_version(action: VersionAction) -> anyhow::Result<()> {
-    match action {
-        VersionAction::Install { version } => handle_install(version).await,
-        VersionAction::Update => handle_update().await,
-        VersionAction::Use { version } => handle_default(version).await,
-        VersionAction::List => handle_list().await,
-        VersionAction::ListRemote { limit } => handle_list_remote(limit).await,
-        VersionAction::Uninstall { version } => handle_uninstall(version).await,
-    }
-}
-
-pub async fn handle_install(version: Option<String>) -> anyhow::Result<()> {
-    let vm = MihomoHome::from_env()?.versions();
-    let version = if let Some(v) = version {
-        if let Ok(channel) = v.parse::<Channel>() {
-            eprintln!("Installing {} channel...", channel.as_str());
-            vm.install_channel(channel).await?
-        } else {
-            eprintln!("Installing version {}...", v);
-            vm.install(&v).await?
+pub async fn handle_version(action: VersionAction, json: bool) -> anyhow::Result<()> {
+    // Validate here so clap and the install progress never echo a pasted URL.
+    match &action {
+        VersionAction::Install {
+            version: Some(version),
         }
-    } else {
-        eprintln!("Installing stable channel...");
-        vm.install_channel(Channel::Stable).await?
-    };
-    print_success(&format!("Installed version {}", version));
+        | VersionAction::Use { version }
+        | VersionAction::Uninstall { version } => {
+            validate_version_name(version).map_err(crate::usage)?
+        }
+        _ => {}
+    }
+
+    // Listing remote releases does not require a local Home.
+    let versions = || MihomoHome::from_env().map(|home| home.versions());
+    match action {
+        VersionAction::Install { version } => {
+            let versions = versions()?;
+            let requested = version.as_deref().unwrap_or("stable");
+            let version = if let Ok(channel) = requested.parse::<Channel>() {
+                eprintln!("Installing {} channel...", channel.as_str());
+                versions.install_channel(channel).await?
+            } else {
+                eprintln!("Installing version {requested}...");
+                versions.install(requested).await?
+            };
+            if json {
+                return print_json(&json!({"version":version,"installed":true}));
+            }
+            print_success(format_args!(
+                "Installed {version}. Select it with `mihound version use {version}`"
+            ))?;
+        }
+        VersionAction::Update => {
+            eprintln!("Updating to latest stable version...");
+            let version = versions()?.update().await?;
+            if json {
+                return print_json(&json!({"version":version,"selected":true}));
+            }
+            print_success(format_args!(
+                "Selected version {version} for the next start"
+            ))?;
+        }
+        VersionAction::Use { version } => {
+            versions()?.select(&version).await?;
+            if json {
+                return print_json(&json!({"version":version,"selected":true}));
+            }
+            print_success(format_args!(
+                "Selected version {version} for the next start"
+            ))?;
+        }
+        VersionAction::Uninstall { version } => {
+            versions()?.uninstall(&version).await?;
+            if json {
+                return print_json(&json!({"version":version,"uninstalled":true}));
+            }
+            print_success(format_args!("Uninstalled version {version}"))?;
+        }
+        VersionAction::Current => {
+            let version = versions()?.selected().await?;
+            if json {
+                return print_json(&json!({"version":version}));
+            }
+            match version {
+                Some(version) => print_info(version)?,
+                None => print_info(
+                    "No kernel selected. Run `version update` or `version use <VERSION>`.",
+                )?,
+            }
+        }
+        VersionAction::List => list_installed(&versions()?.list_installed().await?, json)?,
+        VersionAction::ListRemote { limit } => list_remote(limit.get(), json).await?,
+    }
     Ok(())
 }
 
-pub async fn handle_update() -> anyhow::Result<()> {
-    let vm = MihomoHome::from_env()?.versions();
-    eprintln!("Updating to latest stable version...");
-    let version = vm.update().await?;
-    print_success(&format!("Selected version {} for the next start", version));
-    Ok(())
-}
-
-pub async fn handle_default(version: String) -> anyhow::Result<()> {
-    let vm = MihomoHome::from_env()?.versions();
-    vm.select(&version).await?;
-    print_success(&format!("Set default version to {}", version));
-    Ok(())
-}
-
-pub async fn handle_list() -> anyhow::Result<()> {
-    let vm = MihomoHome::from_env()?.versions();
-    let versions = vm.list_installed().await?;
+fn list_installed(versions: &[VersionInfo], json: bool) -> anyhow::Result<()> {
+    if json {
+        return print_json(&versions);
+    }
     if versions.is_empty() {
-        print_info("No versions installed");
+        print_info(
+            "No kernels installed. Run `mihound version update` to install and select stable.",
+        )?;
     } else {
         let rows: Vec<Vec<String>> = versions
             .iter()
@@ -60,16 +100,30 @@ pub async fn handle_list() -> anyhow::Result<()> {
                 ]
             })
             .collect();
-        print_table(&["Version", "Path"], rows);
+        print_table(&["Version", "Path"], rows)?;
     }
     Ok(())
 }
 
-pub async fn handle_list_remote(limit: usize) -> anyhow::Result<()> {
+async fn list_remote(limit: usize, json: bool) -> anyhow::Result<()> {
     eprintln!("Fetching {} latest releases...", limit);
     let releases = mihound::version::fetch_releases(limit).await?;
+    if json {
+        let rows: Vec<_> = releases
+            .iter()
+            .map(|r| {
+                json!({
+                    "version": r.version,
+                    "name": r.name,
+                    "prerelease": r.prerelease,
+                    "published_at": r.published_at,
+                })
+            })
+            .collect();
+        return print_json(&rows);
+    }
     if releases.is_empty() {
-        print_info("No releases found");
+        print_info("No releases found")?;
     } else {
         let rows: Vec<Vec<String>> = releases
             .iter()
@@ -82,14 +136,7 @@ pub async fn handle_list_remote(limit: usize) -> anyhow::Result<()> {
                 ]
             })
             .collect();
-        print_table(&["Version", "Name", "Prerelease", "Date"], rows);
+        print_table(&["Version", "Name", "Prerelease", "Date"], rows)?;
     }
-    Ok(())
-}
-
-pub async fn handle_uninstall(version: String) -> anyhow::Result<()> {
-    let vm = MihomoHome::from_env()?.versions();
-    vm.uninstall(&version).await?;
-    print_success(&format!("Uninstalled version {}", version));
     Ok(())
 }

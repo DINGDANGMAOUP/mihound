@@ -1,87 +1,62 @@
-use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
-use crossterm::ExecutableCommand;
-use std::io::stdout;
+use clap::builder::styling::AnsiColor;
+use std::fmt::Display;
+use std::io::{self, IsTerminal, Write};
 use unicode_width::UnicodeWidthStr;
 
-pub fn print_success(msg: &str) {
-    let mut stdout = stdout();
-    let _ = stdout.execute(SetForegroundColor(Color::Green));
-    let _ = stdout.execute(Print("✓ "));
-    let _ = stdout.execute(ResetColor);
-    println!("{}", msg);
+pub fn print_success(msg: impl Display) -> io::Result<()> {
+    if io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
+        let green = AnsiColor::Green.on_default();
+        print_info(format_args!("{green}✓{green:#} {msg}"))
+    } else {
+        print_info(msg)
+    }
 }
 
-pub fn print_error(msg: &str) {
-    let mut stdout = stdout();
-    let _ = stdout.execute(SetForegroundColor(Color::Red));
-    let _ = stdout.execute(Print("✗ "));
-    let _ = stdout.execute(ResetColor);
-    eprintln!("{}", msg);
+pub fn print_info(msg: impl Display) -> io::Result<()> {
+    writeln!(io::stdout().lock(), "{msg}")
 }
 
-pub fn print_info(msg: &str) {
-    let mut stdout = stdout();
-    let _ = stdout.execute(SetForegroundColor(Color::Blue));
-    let _ = stdout.execute(Print("ℹ "));
-    let _ = stdout.execute(ResetColor);
-    println!("{}", msg);
-}
-
-pub fn print_table(headers: &[&str], rows: Vec<Vec<String>>) {
+pub fn print_table(headers: &[&str], rows: Vec<Vec<String>>) -> io::Result<()> {
     if rows.is_empty() {
-        return;
+        return Ok(());
     }
-
-    let mut col_widths = headers.iter().map(|h| display_width(h)).collect::<Vec<_>>();
-
+    let mut widths: Vec<_> = headers.iter().map(|h| h.width()).collect();
     for row in &rows {
-        for (i, cell) in row.iter().enumerate() {
-            if i < col_widths.len() {
-                col_widths[i] = col_widths[i].max(display_width(cell));
-            }
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.width());
         }
     }
 
-    print!("│ ");
-    for (i, header) in headers.iter().enumerate() {
-        print_padded(header, col_widths[i]);
-        if i < headers.len() - 1 {
-            print!(" │ ");
-        }
+    let mut out = io::stdout().lock();
+    write_row(&mut out, headers, &widths)?;
+    for (i, width) in widths.iter().enumerate() {
+        let edge = if i == 0 { "├" } else { "┼" };
+        write!(out, "{edge}{}", "─".repeat(width + 2))?;
     }
-    println!(" │");
-
-    print!("├");
-    for (i, width) in col_widths.iter().enumerate() {
-        print!("{}", "─".repeat(width + 2));
-        if i < col_widths.len() - 1 {
-            print!("┼");
-        }
-    }
-    println!("┤");
-
+    writeln!(out, "┤")?;
     for row in rows {
-        print!("│ ");
-        for (i, cell) in row.iter().enumerate() {
-            if i < col_widths.len() {
-                print_padded(cell, col_widths[i]);
-                if i < row.len() - 1 {
-                    print!(" │ ");
-                }
-            }
-        }
-        println!(" │");
+        write_row(&mut out, &row, &widths)?;
     }
+    Ok(())
 }
 
-fn display_width(input: &str) -> usize {
-    UnicodeWidthStr::width(input)
+fn write_row(out: &mut impl Write, row: &[impl AsRef<str>], widths: &[usize]) -> io::Result<()> {
+    for (cell, width) in row.iter().zip(widths) {
+        let text = cell.as_ref();
+        write!(
+            out,
+            "│ {text}{:padding$} ",
+            "",
+            padding = width - text.width()
+        )?;
+    }
+    writeln!(out, "│")
 }
 
-fn print_padded(input: &str, width: usize) {
-    print!("{}", input);
-    let current = display_width(input);
-    if width > current {
-        print!("{}", " ".repeat(width - current));
-    }
+/// One complete value per line, including for indefinite streams.
+pub fn print_json(value: &impl serde::Serialize) -> anyhow::Result<()> {
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, value).map_err(io::Error::from)?;
+    writeln!(out)?;
+    Ok(())
 }
