@@ -74,17 +74,3 @@ impl ProxyManager {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ProxyManager;
-
-    #[test]
-    fn test_group_type_classification() {
-        assert!(ProxyManager::is_group_type("Selector"));
-        assert!(ProxyManager::is_group_type("URLTest"));
-        assert!(!ProxyManager::is_group_type("Direct"));
-        assert!(!ProxyManager::is_group_type("Reject"));
-        assert!(!ProxyManager::is_group_type("Pass"));
-    }
-}

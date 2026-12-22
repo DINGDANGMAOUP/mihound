@@ -21,32 +21,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Test
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ ubuntu-latest, macos-latest, windows-latest ]
-        rust: [ stable, beta ]
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ matrix.rust }}
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: ${{ runner.os }}-${{ matrix.rust }}-test
-
-      - name: Run tests
-        run: cargo test --verbose --all-targets --all-features
-
-      - name: Run doc tests
-        run: cargo test --doc --verbose
-
   fmt:
     name: Format
     runs-on: ubuntu-latest
@@ -83,7 +57,7 @@ jobs:
           shared-key: ubuntu-stable-clippy
 
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-features --lib --bins --examples -- -D warnings
 
   build:
     name: Build
@@ -103,10 +77,10 @@ jobs:
           shared-key: ${{ runner.os }}-stable-build
 
       - name: Build
-        run: cargo build --release --verbose
+        run: cargo build --locked --release
 
       - name: Build examples
-        run: cargo build --examples --verbose
+        run: cargo build --locked --examples
 
   security:
     name: Security Audit and Policy

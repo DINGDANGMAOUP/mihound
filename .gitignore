@@ -1,6 +1,5 @@
 # Rust 编译输出
 /target
-/Cargo.lock
 
 # IDE 文件
 .idea/
@@ -19,9 +18,6 @@ Thumbs.db
 # 临时文件
 *.tmp
 *.temp
-
-# 测试输出
-/coverage
 
 # 本地配置
 .env

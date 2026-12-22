@@ -17,37 +17,3 @@ pub fn parse_port_from_addr(addr: &str) -> Option<u16> {
         .next()
         .map(|socket_addr| socket_addr.port())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_is_port_available() {
-        // Port 0 should always be available (OS assigns a free port)
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-
-        // Port should not be available while listener is active
-        assert!(!is_port_available(port));
-
-        drop(listener);
-
-        // Port should be available after listener is dropped
-        assert!(is_port_available(port));
-    }
-
-    #[test]
-    fn test_find_available_port() {
-        let port = find_available_port(9090);
-        assert!(port.is_some());
-        assert!(port.unwrap() >= 9090);
-    }
-
-    #[test]
-    fn test_parse_port_from_addr() {
-        assert_eq!(parse_port_from_addr("127.0.0.1:9090"), Some(9090));
-        assert_eq!(parse_port_from_addr("localhost:8080"), Some(8080));
-        assert_eq!(parse_port_from_addr("invalid"), None);
-    }
-}

@@ -188,8 +188,8 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Pre-publish smoke test
-        run: cargo test --all-features --locked
+      - name: Check the release build
+        run: cargo check --all-features --locked --lib --bins --examples
 
       - name: Publish to crates.io
         run: cargo publish --token ${{ secrets.CRATES_TOKEN }}

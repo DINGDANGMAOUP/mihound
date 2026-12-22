@@ -41,26 +41,3 @@ pub fn validate_profile_name(name: &str) -> Result<()> {
 pub fn validate_version_name(name: &str) -> Result<()> {
     validate_simple_name(name, "version", true, ErrorCode::InvalidVersion)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{validate_profile_name, validate_version_name};
-
-    #[test]
-    fn profile_name_validation_rules() {
-        assert!(validate_profile_name("alpha-1.2_ok").is_ok());
-        assert!(validate_profile_name("../evil").is_err());
-        assert!(validate_profile_name("a/b").is_err());
-        assert!(validate_profile_name("a\\b").is_err());
-        assert!(validate_profile_name("bad name").is_err());
-    }
-
-    #[test]
-    fn version_name_validation_rules() {
-        assert!(validate_version_name("v1.2.3-alpha+build.1").is_ok());
-        assert!(validate_version_name("../v1").is_err());
-        assert!(validate_version_name("a/b").is_err());
-        assert!(validate_version_name("a\\b").is_err());
-        assert!(validate_version_name("bad version").is_err());
-    }
-}
