@@ -1,6 +1,7 @@
 use crate::{print_info, print_success, print_table, ProxyAction};
 use anyhow::Context;
-use mihound::MihomoHome;
+use mihound::{DelayScope, MihomoHome};
+use std::time::Duration;
 
 pub async fn handle_proxy(action: ProxyAction) -> anyhow::Result<()> {
     let client = MihomoHome::from_env()?.client().await?;
@@ -59,20 +60,23 @@ pub async fn handle_proxy(action: ProxyAction) -> anyhow::Result<()> {
             url,
             timeout,
         } => {
+            let timeout = Duration::from_millis(u64::from(timeout));
             if let Some(proxy) = proxy {
                 let delay = client.test_delay(&proxy, &url, timeout).await?;
-                print_success(&format!("{}: {}ms", proxy, delay));
+                print_success(&format!("{}: {}ms", proxy, delay.as_millis()));
             } else {
-                let results = client.test_all_delays(&url, timeout).await?;
-                let successes = results.values().filter(|r| r.is_ok()).count();
+                let results = client
+                    .test_delays(DelayScope::Global, &url, timeout)
+                    .await?;
+                let successes = results.iter().filter(|r| r.delay.is_ok()).count();
                 let rows = results
                     .iter()
-                    .map(|(name, delay)| {
-                        let display = match delay {
-                            Ok(delay) => format!("{delay}ms"),
+                    .map(|row| {
+                        let display = match &row.delay {
+                            Ok(delay) => format!("{}ms", delay.as_millis()),
                             Err(error) => error.to_string(),
                         };
-                        vec![name.clone(), display]
+                        vec![row.name.clone(), display]
                     })
                     .collect();
                 print_table(&["Proxy", "Delay or error"], rows);

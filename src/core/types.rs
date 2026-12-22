@@ -2,6 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
+// Providers without a successful refresh can report Go's zero time.
+pub(crate) fn provider_updated_at<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(
+        Option::<String>::deserialize(deserializer)?
+            .filter(|value| value != "0001-01-01T00:00:00Z"),
+    )
+}
+
 pub(crate) fn deserialize_null_as_empty_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: serde::Deserializer<'de>,

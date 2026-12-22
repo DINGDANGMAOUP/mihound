@@ -28,7 +28,11 @@ pub use doctor::{
 };
 #[cfg(feature = "local")]
 pub use doctor::{DoctorFixAction, DoctorFixReport};
-pub use proxy::{DelayHistory, ProxiesResponse, ProxyGroup, ProxyInfo, ProxyNode};
+pub use proxy::{
+    DelayHistory, DelayMeasurement, DelayScope, GroupMember, ProxiesResponse, ProxyCatalog,
+    ProxyGroup, ProxyHealth, ProxyInfo, ProxyNode, ProxyProvider, ProxyRef, SelectionOutcome,
+    SubscriptionInfo,
+};
 #[cfg(feature = "local")]
 pub use service::{
     KernelLaunch, ManagedClient, RunRecord, RunningKernel, ServiceManager, ServiceStatus,
