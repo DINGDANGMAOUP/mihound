@@ -6,6 +6,7 @@ pub mod connection;
 pub mod core;
 pub mod doctor;
 pub mod proxy;
+pub mod rule;
 #[cfg(feature = "local")]
 pub mod service;
 #[cfg(feature = "local")]
@@ -14,7 +15,7 @@ pub mod version;
 #[cfg(feature = "local")]
 pub use config::{ConfigDirInfo, ConfigDirSource, ConfigManager, Profile};
 pub use connection::{
-    CloseOutcome, Connection, ConnectionFilter, ConnectionMetadata, ConnectionSnapshot,
+    CloseOutcome, Connection, ConnectionFilter, ConnectionMetadata, ConnectionSnapshot, RuleMatch,
 };
 #[cfg(feature = "local")]
 pub use core::home::MihomoHome;
@@ -33,6 +34,7 @@ pub use proxy::{
     ProxyGroup, ProxyHealth, ProxyInfo, ProxyNode, ProxyProvider, ProxyRef, SelectionOutcome,
     SubscriptionInfo,
 };
+pub use rule::{Rule, RuleProvider, RuleStats};
 #[cfg(feature = "local")]
 pub use service::{
     KernelLaunch, ManagedClient, RunRecord, RunningKernel, ServiceManager, ServiceStatus,

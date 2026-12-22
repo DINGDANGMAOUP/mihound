@@ -18,7 +18,8 @@ pub async fn handle_connection(action: ConnectionAction) -> anyhow::Result<()> {
             let connections = snapshot.matching(ConnectionFilter {
                 host: host.as_deref(),
                 process: process.as_deref(),
-                rule: rule.as_deref(),
+                rule: rule.as_deref().map(mihound::RuleMatch::Contains),
+                ..Default::default()
             })?;
             render_list(connections);
         }
@@ -71,7 +72,7 @@ pub async fn handle_connection(action: ConnectionAction) -> anyhow::Result<()> {
                 .matching(ConnectionFilter {
                     host: host.as_deref(),
                     process: process.as_deref(),
-                    rule: None,
+                    ..Default::default()
                 })?
                 .map(|c| c.id.as_str())
                 .collect();
