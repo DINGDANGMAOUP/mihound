@@ -1,0 +1,5 @@
+# Keep these choices aligned with deny.toml. Prefer Apache-2.0 for dual-licensed crates.
+accepted = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0", "Zlib"]
+ignore-dev-dependencies = true
+# The unpublished CLI shares the project LICENSE shipped alongside the notices.
+private = { ignore = true }

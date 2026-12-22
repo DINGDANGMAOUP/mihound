@@ -1,73 +1,111 @@
 #!/usr/bin/env bash
-
 set -euo pipefail
 
-if [[ $# -lt 3 ]]; then
-  echo "usage: $0 <owner/repo> <tag> <formula-path>" >&2
+repo=$1
+tag=$2
+formula=$3
+dist=$4
+if [[ ! $tag =~ ^cli-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Expected a stable cli-vX.Y.Z tag, got $tag" >&2
   exit 1
 fi
+GITHUB_REPOSITORY="$repo" bash "$(dirname "$0")/check-release-tag.sh" cli "$tag" >/dev/null
 
-repo="$1"
-tag="$2"
-formula_path="$3"
-version="${tag#v}"
-base_url="https://github.com/${repo}/releases/download/${tag}"
+version=${tag#cli-v}
+base_url="https://github.com/$repo/releases/download/$tag"
+current=
+if [[ -f $formula ]]; then
+  current=$(ruby -rrubygems -e '
+    current = File.read(ARGV[0])[/^\s*version "([^"]+)"/, 1]
+    abort "Cannot read current Formula version" unless current
+    abort "Refusing downgrade from #{current} to #{ARGV[1]}" if Gem::Version.new(current) > Gem::Version.new(ARGV[1])
+    puts current
+  ' "$formula" "$version")
+fi
 
-tmp_dir="$(mktemp -d)"
-trap 'rm -rf "${tmp_dir}"' EXIT
-
-fetch_sha() {
-  local asset="$1"
-  curl -fsSL "${base_url}/${asset}.sha256" | awk '{print $1}'
+checksum() {
+  local name="mihound-$1.tar.gz" actual expected
+  actual=$(cd "$dist" && shasum -a 256 "$name") || return 1
+  expected=$(cat "$dist/$name.sha256") || return 1
+  if [[ $actual != "$expected" ]]; then
+    echo "Checksum mismatch for $name" >&2
+    exit 1
+  fi
+  echo "${actual%% *}"
 }
 
-darwin_amd64_sha="$(fetch_sha "mihomo-rs-darwin-amd64.tar.gz")"
-darwin_arm64_sha="$(fetch_sha "mihomo-rs-darwin-arm64.tar.gz")"
-linux_amd64_sha="$(fetch_sha "mihomo-rs-linux-amd64.tar.gz")"
-linux_arm64_sha="$(fetch_sha "mihomo-rs-linux-arm64.tar.gz")"
+darwin_amd64=$(checksum darwin-amd64)
+darwin_arm64=$(checksum darwin-arm64)
+linux_amd64=$(checksum linux-amd64)
+linux_arm64=$(checksum linux-arm64)
 
-mkdir -p "$(dirname "${formula_path}")"
-
-cat > "${formula_path}" <<EOF
-class MihomoRs < Formula
-  desc "Rust SDK and CLI tool for mihomo proxy management"
-  homepage "https://github.com/${repo}"
-  version "${version}"
+preview=$(mktemp)
+trap 'rm -f "$preview"' EXIT
+cat > "$preview" <<EOF
+class Mihound < Formula
+  desc "Manage and control mihomo proxy services"
+  homepage "https://github.com/$repo"
+  version "$version"
   license "MIT"
 
+  livecheck do
+    url :homepage
+    regex(/^cli-v(\\d+\\.\\d+\\.\\d+)$/i)
+    strategy :git
+  end
+
   on_macos do
-    if Hardware::CPU.arm?
-      url "${base_url}/mihomo-rs-darwin-arm64.tar.gz"
-      sha256 "${darwin_arm64_sha}"
-    else
-      url "${base_url}/mihomo-rs-darwin-amd64.tar.gz"
-      sha256 "${darwin_amd64_sha}"
+    on_arm do
+      url "$base_url/mihound-darwin-arm64.tar.gz"
+      sha256 "$darwin_arm64"
+    end
+    on_intel do
+      url "$base_url/mihound-darwin-amd64.tar.gz"
+      sha256 "$darwin_amd64"
     end
   end
 
   on_linux do
-    if Hardware::CPU.arm?
-      url "${base_url}/mihomo-rs-linux-arm64.tar.gz"
-      sha256 "${linux_arm64_sha}"
-    else
-      url "${base_url}/mihomo-rs-linux-amd64.tar.gz"
-      sha256 "${linux_amd64_sha}"
+    on_arm do
+      url "$base_url/mihound-linux-arm64.tar.gz"
+      sha256 "$linux_arm64"
+    end
+    on_intel do
+      url "$base_url/mihound-linux-amd64.tar.gz"
+      sha256 "$linux_amd64"
     end
   end
 
-  livecheck do
-    url :stable
-    regex(/^v?(\\d+(?:\\.\\d+)+)$/i)
-  end
-
   def install
-    bin.install "mihomo-rs"
+    bin.install "mihound"
+    doc.install "LICENSE", "THIRD-PARTY-NOTICES.txt", "RUST-COPYRIGHT.html"
   end
-
-  test do
-    assert_match "mihomo-rs", shell_output("#{bin}/mihomo-rs --help")
-  end
-end
 EOF
+if [[ $version == 2.3.0 ]]; then
+  cat >> "$preview" <<'EOF'
 
-echo "Generated ${formula_path}"
+  def caveats
+    <<~EOS
+      Upgrading from mihomo-rs? Check your existing kernel before starting another.
+        mihound config path --json
+        mihound service status
+
+      MiHound reuses ~/.config/mihomo-rs when ~/.config/mihound is absent.
+      If both exist, select the intended directory with MIHOMO_HOME.
+      For a legacy process, use --controller for live queries. Keep mihomo-rs
+      until your scripts and startup jobs use mihound.
+    EOS
+  end
+EOF
+fi
+echo end >> "$preview"
+
+if [[ $current == "$version" ]]; then
+  if ! cmp -s "$preview" "$formula"; then
+    echo "Refusing to replace an existing MiHound $version Formula with different content" >&2
+    exit 1
+  fi
+  exit 0
+fi
+mkdir -p "$(dirname "$formula")"
+cat "$preview" > "$formula"

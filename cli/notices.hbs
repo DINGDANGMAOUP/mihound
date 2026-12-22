@@ -1,0 +1,14 @@
+Rust dependencies of the MiHound CLI
+====================================
+
+The project license is in LICENSE. Rust standard library notices are in
+RUST-COPYRIGHT.html. The external mihomo kernel is distributed separately.
+{{#each licenses}}
+
+{{id}}
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

@@ -25,15 +25,17 @@ jobs:
     name: Format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: ubuntu-stable-fmt
 
@@ -44,20 +46,24 @@ jobs:
     name: Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: ubuntu-stable-clippy
 
-      - name: Run clippy
-        run: cargo clippy --workspace --locked --all-features --lib --bins --examples -- -D warnings
+      - name: Lint both the controller-only SDK and the full workspace
+        run: |
+          cargo clippy --locked -p mihound --no-default-features --lib --examples -- -D warnings
+          cargo clippy --workspace --locked --all-features --lib --bins --examples -- -D warnings
 
   build:
     name: Build
@@ -66,13 +72,15 @@ jobs:
       matrix:
         os: [ ubuntu-latest, macos-latest, windows-latest ]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: ${{ runner.os }}-stable-build
 
@@ -88,8 +96,14 @@ jobs:
       - name: Build SDK examples
         run: cargo build --locked -p mihound --features local --examples
 
+      - name: Verify the SDK archive independently of the CLI
+        if: runner.os == 'Linux'
+        run: bash .github/scripts/check-sdk-package.sh
+
       - name: Check documentation
-        run: cargo doc --locked -p mihound --all-features --no-deps
+        run: |
+          cargo doc --locked -p mihound --no-default-features --no-deps
+          cargo doc --locked -p mihound --features local --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -97,21 +111,20 @@ jobs:
     name: Security Audit and Policy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          shared-key: ubuntu-stable-security
+          persist-credentials: false
 
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: cargo-deny@0.22.3,cargo-audit@0.23.0
+          fallback: none
 
-      - name: Run security audit
+      - name: Audit the lockfile
         run: cargo audit
 
-      - name: Install cargo-deny
-        run: cargo install cargo-deny --locked
+      - name: Check SDK and CLI advisories, bans, licenses and sources
+        run: cargo deny --workspace --locked check
 
-      - name: Run cargo deny checks
-        run: cargo deny check advisories bans sources
+      - name: Check packaging scripts
+        run: shellcheck .github/scripts/*.sh

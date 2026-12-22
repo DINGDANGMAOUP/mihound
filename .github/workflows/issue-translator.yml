@@ -6,14 +6,21 @@ on:
     types: [opened]
 
 permissions:
-  contents: read
   issues: write
 
 jobs:
   build:
+    # Avoid forwarding subscription links and mihomo secrets pasted into public issues.
+    if: >-
+      github.event.repository.visibility == 'public' &&
+      !github.event.issue.pull_request &&
+      !contains(github.event.issue.title, 'token=') &&
+      !contains(github.event.issue.title, 'secret:') &&
+      !contains(github.event.comment.body || github.event.issue.body, 'token=') &&
+      !contains(github.event.comment.body || github.event.issue.body, 'secret:')
     runs-on: ubuntu-latest
     steps:
-      - uses: usthe/issues-translate-action@v2.7
+      - uses: dromara/issues-translate-action@af53517fed9ee52907193239fb88ddf72f51a07d # v2.8
         with:
           IS_MODIFY_TITLE: false
           CUSTOM_BOT_NOTE: Bot detected the issue body's language is not English, translate it automatically. 👯👭🏻🧑‍🤝‍🧑👫🧑🏿‍🤝‍🧑🏻👩🏾‍🤝‍👨🏿👬🏿

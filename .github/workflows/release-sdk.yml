@@ -1,0 +1,79 @@
+name: Release SDK
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['sdk-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sdk:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Match the SDK tag to the root package
+        id: tag
+        env:
+          REQUESTED_TAG: ${{ github.event_name == 'push' && github.ref_name || '--preview' }}
+        run: bash .github/scripts/check-release-tag.sh sdk "$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: cargo-deny@0.22.3
+          fallback: none
+      - name: Check SDK dependency policy including optional local management
+        run: cargo deny --locked --all-features check
+      - name: Build both SDK configurations and examples
+        run: |
+          cargo check --locked -p mihound --lib --no-default-features
+          cargo check --locked -p mihound --lib --features local
+          cargo build --locked -p mihound --features local --examples
+          cargo doc --locked -p mihound --no-deps --no-default-features
+          cargo doc --locked -p mihound --no-deps --features local
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Verify the standalone crate and preview publication
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          bash .github/scripts/check-sdk-package.sh
+          cargo publish --dry-run --locked -p mihound --registry crates-io
+          bash .github/scripts/release-notes.sh sdk "$TAG" "$VERSION" > target/package/notes.md
+          cat target/package/notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the verified crate for manual previews
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-sdk
+          path: |
+            target/package/mihound-${{ steps.tag.outputs.version }}.crate
+            target/package/notes.md
+          if-no-files-found: error
+      - name: Check the SDK tag still identifies the verified commit
+        if: github.event_name == 'push' && steps.tag.outputs.stable == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$(git rev-parse HEAD)" || {
+            echo "SDK tag no longer points to the verified commit" >&2
+            exit 1
+          }
+      - name: Publish stable SDK to crates.io
+        if: github.event_name == 'push' && steps.tag.outputs.stable == 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_TOKEN }}
+        run: |
+          : "${CARGO_REGISTRY_TOKEN:?Set CRATES_TOKEN for mihound. Its first release requires permission to publish a new crate.}"
+          # The dry run already built the crate. Keep the publish token out of build scripts.
+          cargo publish --locked --no-verify -p mihound --registry crates-io
