@@ -27,7 +27,7 @@ impl Downloader {
         let resp = self
             .client
             .get(&url)
-            .header("User-Agent", "mihomo-rs")
+            .header("User-Agent", "mihound")
             .send()
             .await?;
 
@@ -41,12 +41,10 @@ impl Downloader {
 
         let bytes = resp.bytes().await?;
 
-        // Decompress based on file extension
-        let decompressed = if extension == "zip" {
-            Self::decompress_zip(&bytes)?
-        } else {
-            Self::decompress_gz(&bytes)?
-        };
+        #[cfg(windows)]
+        let decompressed = Self::decompress_zip(&bytes)?;
+        #[cfg(unix)]
+        let decompressed = Self::decompress_gz(&bytes)?;
 
         let mut file = fs::File::create(dest).await?;
         file.write_all(&decompressed).await?;
@@ -89,6 +87,7 @@ impl Downloader {
         }
     }
 
+    #[cfg(unix)]
     fn decompress_gz(bytes: &[u8]) -> Result<Vec<u8>> {
         use flate2::read::GzDecoder;
         use std::io::Read;
@@ -101,6 +100,7 @@ impl Downloader {
         Ok(decompressed)
     }
 
+    #[cfg(windows)]
     fn decompress_zip(bytes: &[u8]) -> Result<Vec<u8>> {
         use std::io::{Cursor, Read};
         use zip::ZipArchive;

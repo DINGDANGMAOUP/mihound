@@ -6,16 +6,7 @@ mod service;
 mod telemetry;
 mod version;
 
-use crate::cli::Commands;
-
-pub async fn run_cli_command(command: Commands) -> anyhow::Result<()> {
-    let exit_code = run_cli_command_with_exit(command).await?;
-    if exit_code == 0 {
-        Ok(())
-    } else {
-        anyhow::bail!("command exited with status {}", exit_code)
-    }
-}
+use crate::Commands;
 
 pub async fn run_cli_command_with_exit(command: Commands) -> anyhow::Result<i32> {
     match command {

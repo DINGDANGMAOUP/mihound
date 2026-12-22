@@ -54,7 +54,7 @@ async fn fetch_latest_with_base(api_base: &str, channel: Channel) -> Result<Chan
     let client = reqwest::Client::new();
     let resp = client
         .get(&url)
-        .header("User-Agent", "mihomo-rs")
+        .header("User-Agent", "mihound")
         .send()
         .await?;
     if !resp.status().is_success() {
@@ -144,7 +144,7 @@ async fn fetch_releases_with_base(api_base: &str, limit: usize) -> Result<Vec<Re
             "{}/repos/MetaCubeX/mihomo/releases?per_page={}",
             api_base, limit
         ))
-        .header("User-Agent", "mihomo-rs")
+        .header("User-Agent", "mihound")
         .send()
         .await?;
 

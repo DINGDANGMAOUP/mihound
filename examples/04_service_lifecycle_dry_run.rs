@@ -1,4 +1,4 @@
-use mihomo_rs::{Result, ServiceManager};
+use mihound::{Result, ServiceManager};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -12,7 +12,7 @@ async fn main() -> Result<()> {
         temp.path().to_path_buf(),
     );
 
-    println!("service running: {}", sm.is_running().await);
+    println!("service running: {}", sm.is_running().await?);
     println!("service status: {:?}", sm.status().await?);
     Ok(())
 }

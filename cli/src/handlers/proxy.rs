@@ -1,7 +1,7 @@
-use crate::cli::{print_info, print_success, print_table, ProxyAction};
-use crate::config::ConfigManager;
-use crate::core::MihomoClient;
-use crate::proxy::ProxyManager;
+use crate::{print_info, print_success, print_table, ProxyAction};
+use mihound::config::ConfigManager;
+use mihound::core::MihomoClient;
+use mihound::proxy::ProxyManager;
 
 pub async fn handle_proxy(action: ProxyAction) -> anyhow::Result<()> {
     let cm = ConfigManager::new()?;
@@ -63,7 +63,7 @@ pub async fn handle_proxy(action: ProxyAction) -> anyhow::Result<()> {
                 print_success(&format!("{}: {}ms", proxy, delay));
             } else {
                 print_info("Testing all proxies...");
-                let results = crate::proxy::test_all_delays(&client, &url, timeout).await?;
+                let results = mihound::proxy::test_all_delays(&client, &url, timeout).await?;
                 let mut rows: Vec<Vec<String>> = results
                     .iter()
                     .map(|(name, delay)| vec![name.clone(), format!("{}ms", delay)])

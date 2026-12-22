@@ -1,8 +1,8 @@
-use crate::cli::{print_info, print_success, print_table, ConnectionAction};
-use crate::config::ConfigManager;
-use crate::connection::ConnectionManager;
-use crate::core::{Connection, MihomoClient};
+use crate::{print_info, print_success, print_table, ConnectionAction};
 use anyhow::bail;
+use mihound::config::ConfigManager;
+use mihound::connection::ConnectionManager;
+use mihound::core::{Connection, MihomoClient};
 use std::cmp::Reverse;
 use std::io::{self, Write};
 
@@ -131,7 +131,7 @@ async fn load_connections(
     conn_mgr: &ConnectionManager,
     host: Option<&str>,
     process: Option<&str>,
-) -> crate::core::Result<Vec<Connection>> {
+) -> mihound::core::Result<Vec<Connection>> {
     let mut connections = conn_mgr.list().await?;
     if let Some(host_filter) = host {
         connections.retain(|c| {

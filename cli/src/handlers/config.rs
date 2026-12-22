@@ -1,5 +1,5 @@
-use crate::cli::{print_info, print_success, print_table, ConfigAction, ConfigKey};
-use crate::config::{ConfigDirSource, ConfigManager};
+use crate::{print_info, print_success, print_table, ConfigAction, ConfigKey};
+use mihound::config::{ConfigDirSource, ConfigManager};
 
 pub async fn handle_config(action: ConfigAction) -> anyhow::Result<()> {
     let cm = ConfigManager::new()?;

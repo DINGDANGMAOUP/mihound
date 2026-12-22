@@ -1,5 +1,5 @@
-use crate::core::ErrorCode;
-use crate::MihomoError;
+use mihound::core::ErrorCode;
+use mihound::MihomoError;
 
 struct ErrorHintRule {
     code: ErrorCode,

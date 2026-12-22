@@ -1,5 +1,17 @@
+mod commands;
+mod error_hint;
+mod handlers;
+mod output;
+
+use commands::{
+    Cli, Commands, ConfigAction, ConfigKey, ConnectionAction, DoctorAction, ProxyAction,
+    ServiceAction, VersionAction,
+};
+use error_hint::format_cli_error;
+use handlers::run_cli_command_with_exit;
+use output::{print_error, print_info, print_success, print_table};
+
 use clap::Parser;
-use mihomo_rs::cli::{format_cli_error, print_error, run_cli_command_with_exit, Cli, Commands};
 
 #[tokio::main]
 async fn main() {

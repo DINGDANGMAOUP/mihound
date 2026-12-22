@@ -1,10 +1,9 @@
-use mihomo_rs::{ConfigManager, ConnectionManager, MihomoClient, Result};
+use mihound::{ConnectionManager, MihomoClient};
 
 #[tokio::main]
-async fn main() -> Result<()> {
-    let cm = ConfigManager::new()?;
-    let controller = cm.get_external_controller().await?;
-    let client = MihomoClient::new(&controller, None)?;
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let controller = std::env::var("MIHOMO_CONTROLLER")?;
+    let client = MihomoClient::new(&controller, std::env::var("MIHOMO_SECRET").ok())?;
     let conn = ConnectionManager::new(client);
 
     let list = conn.list().await?;

@@ -1,12 +1,12 @@
-use crate::cli::{print_info, print_table, DoctorAction};
-use crate::doctor::{
+use crate::{print_info, print_table, DoctorAction};
+use mihound::doctor::{
     explain_check, fix_doctor, list_checks, run_doctor, DoctorRunOptions, DoctorStatus,
 };
 
 pub async fn handle_doctor(action: DoctorAction) -> anyhow::Result<i32> {
     match action {
         DoctorAction::Run { only, json } => {
-            let report = run_doctor(DoctorRunOptions { only }).await;
+            let report = run_doctor(DoctorRunOptions { only }).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
@@ -72,7 +72,7 @@ pub async fn handle_doctor(action: DoctorAction) -> anyhow::Result<i32> {
     Ok(0)
 }
 
-fn print_doctor_report(report: &crate::doctor::DoctorReport) {
+fn print_doctor_report(report: &mihound::doctor::DoctorReport) {
     let rows: Vec<Vec<String>> = report
         .checks
         .iter()

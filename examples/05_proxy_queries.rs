@@ -1,10 +1,9 @@
-use mihomo_rs::{ConfigManager, MihomoClient, ProxyManager, Result};
+use mihound::{MihomoClient, ProxyManager};
 
 #[tokio::main]
-async fn main() -> Result<()> {
-    let cm = ConfigManager::new()?;
-    let controller = cm.get_external_controller().await?;
-    let client = MihomoClient::new(&controller, None)?;
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let controller = std::env::var("MIHOMO_CONTROLLER")?;
+    let client = MihomoClient::new(&controller, std::env::var("MIHOMO_SECRET").ok())?;
     let pm = ProxyManager::new(client);
 
     let groups = pm.list_groups().await?;

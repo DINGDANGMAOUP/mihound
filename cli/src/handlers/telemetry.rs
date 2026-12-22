@@ -1,6 +1,6 @@
-use crate::cli::print_info;
-use crate::config::ConfigManager;
-use crate::core::MihomoClient;
+use crate::print_info;
+use mihound::config::ConfigManager;
+use mihound::core::MihomoClient;
 
 pub async fn handle_logs(level: Option<String>) -> anyhow::Result<()> {
     let cm = ConfigManager::new()?;

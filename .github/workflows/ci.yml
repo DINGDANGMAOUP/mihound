@@ -57,7 +57,7 @@ jobs:
           shared-key: ubuntu-stable-clippy
 
       - name: Run clippy
-        run: cargo clippy --locked --all-features --lib --bins --examples -- -D warnings
+        run: cargo clippy --workspace --locked --all-features --lib --bins --examples -- -D warnings
 
   build:
     name: Build
@@ -76,11 +76,22 @@ jobs:
         with:
           shared-key: ${{ runner.os }}-stable-build
 
-      - name: Build
-        run: cargo build --locked --release
+      - name: Check standalone controller SDK
+        run: cargo check --locked -p mihound --lib --no-default-features
 
-      - name: Build examples
-        run: cargo build --locked --examples
+      - name: Check local SDK
+        run: cargo check --locked -p mihound --lib --features local
+
+      - name: Build CLI and SDK
+        run: cargo build --locked --workspace --all-features --release
+
+      - name: Build SDK examples
+        run: cargo build --locked -p mihound --features local --examples
+
+      - name: Check documentation
+        run: cargo doc --locked -p mihound --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   security:
     name: Security Audit and Policy

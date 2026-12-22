@@ -1,5 +1,5 @@
-use crate::core::{validate_profile_name, validate_version_name};
 use clap::{Parser, Subcommand, ValueEnum};
+use mihound::core::{validate_profile_name, validate_version_name};
 
 fn parse_profile_arg(value: &str) -> std::result::Result<String, String> {
     validate_profile_name(value)
@@ -22,8 +22,8 @@ fn parse_install_target(value: &str) -> std::result::Result<String, String> {
 }
 
 #[derive(Parser)]
-#[command(name = "mihomo-rs")]
-#[command(about = "A Rust SDK and CLI tool for mihomo proxy management", long_about = None)]
+#[command(name = env!("CARGO_BIN_NAME"), version)]
+#[command(about = "Manage and control mihomo proxy services", long_about = None)]
 pub struct Cli {
     #[arg(short, long, global = true, help = "Enable verbose logging")]
     pub verbose: bool,

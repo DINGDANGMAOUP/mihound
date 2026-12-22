@@ -1,4 +1,4 @@
-use mihomo_rs::{Result, VersionManager};
+use mihound::{Result, VersionManager};
 
 #[tokio::main]
 async fn main() -> Result<()> {

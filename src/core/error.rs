@@ -76,6 +76,7 @@ impl std::str::FromStr for ErrorCode {
 }
 
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum MihomoError {
     #[error("HTTP error: {0}")]
     Http(#[from] reqwest::Error),
@@ -86,9 +87,9 @@ pub enum MihomoError {
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
-    /// YAML error; preserves the `serde_yaml::Error` payload and conversion in 2.x.
-    #[error("YAML error: {0}")]
-    Yaml(#[from] serde_yaml::Error),
+    #[cfg(feature = "local")]
+    #[error("Invalid YAML: {0}")]
+    Yaml(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     #[error("URL parse error: {0}")]
     UrlParse(#[from] url::ParseError),

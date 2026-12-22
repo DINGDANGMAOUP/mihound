@@ -7,7 +7,9 @@ pub fn is_port_available(port: u16) -> bool {
 
 /// Find an available port starting from the given port
 pub fn find_available_port(start_port: u16) -> Option<u16> {
-    (start_port..start_port + 100).find(|&port| is_port_available(port))
+    (start_port..=u16::MAX)
+        .take(100)
+        .find(|&port| is_port_available(port))
 }
 
 /// Parse port from address string (e.g., "127.0.0.1:9090" -> 9090)

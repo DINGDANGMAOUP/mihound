@@ -1,10 +1,10 @@
 use crate::config::ConfigManager;
-use crate::core::{get_home_dir, MihomoClient, MihomoError};
+use crate::core::{get_home_dir, MihomoClient, MihomoError, Result};
 use crate::service::{process, ServiceManager, ServiceStatus};
 use crate::version::VersionManager;
 use serde::Serialize;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -150,7 +150,7 @@ const CHECKS: &[DoctorCheckMeta] = &[
         id: "version.binary_available",
         category: "version",
         summary: "default mihomo binary is available",
-        why: "Service lifecycle commands require a resolved default binary.",
+        why: "Starting a service requires a resolved default binary.",
         fail_means: "No default version is configured or its binary does not exist.",
         hint: "Install a version and set it as default with version use.",
         fixable: false,
@@ -172,7 +172,7 @@ const CHECKS: &[DoctorCheckMeta] = &[
         summary: "pid file does not point to a stale process",
         why: "A stale or malformed pid file makes service status and restart behavior confusing.",
         fail_means: "The pid file is malformed or points to a dead or mismatched process.",
-        hint: "Run doctor fix --only service.stale_pid to remove the stale pid file.",
+        hint: "Only a confirmed stale record can be removed with doctor fix --only service.stale_pid.",
         fixable: true,
         default_enabled: true,
     },
@@ -183,7 +183,7 @@ const CHECKS: &[DoctorCheckMeta] = &[
         why: "Proxy, telemetry, and connection features rely on a valid controller endpoint.",
         fail_means: "The current config cannot provide a valid external-controller value.",
         hint: "Set external-controller to host:port, http(s)://host:port, or a unix socket path.",
-        fixable: true,
+        fixable: false,
         default_enabled: true,
     },
     DoctorCheckMeta {
@@ -202,11 +202,11 @@ pub fn list_checks() -> &'static [DoctorCheckMeta] {
     CHECKS
 }
 
-pub fn explain_check(check_id: &str) -> anyhow::Result<DoctorExplain> {
+pub fn explain_check(check_id: &str) -> Result<DoctorExplain> {
     let check = CHECKS
         .iter()
         .find(|check| check.id == check_id)
-        .ok_or_else(|| anyhow::anyhow!("unknown doctor check '{}'", check_id))?;
+        .ok_or_else(|| MihomoError::config(format!("Unknown doctor check '{check_id}'")))?;
 
     Ok(DoctorExplain {
         id: check.id,
@@ -220,107 +220,87 @@ pub fn explain_check(check_id: &str) -> anyhow::Result<DoctorExplain> {
     })
 }
 
-pub async fn run_doctor(options: DoctorRunOptions) -> DoctorReport {
+impl DoctorRunOptions {
+    fn selected(&self) -> Result<Vec<&'static DoctorCheckMeta>> {
+        let Some(raw) = self.only.as_deref() else {
+            return Ok(CHECKS
+                .iter()
+                .filter(|check| check.default_enabled)
+                .collect());
+        };
+        let tokens: Vec<_> = raw.split(',').map(str::trim).collect();
+        for &token in &tokens {
+            if !CHECKS
+                .iter()
+                .any(|check| token == check.id || token == check.category)
+            {
+                return Err(MihomoError::config(format!(
+                    "Invalid doctor filter '{token}'. See doctor list"
+                )));
+            }
+        }
+        Ok(CHECKS
+            .iter()
+            .filter(|check| tokens.contains(&check.id) || tokens.contains(&check.category))
+            .collect())
+    }
+}
+
+pub async fn run_doctor(options: DoctorRunOptions) -> Result<DoctorReport> {
     let started_at_unix = unix_ts();
-    let filter = CheckFilter::parse(options.only.as_deref());
     let mut checks = Vec::new();
-
-    if filter.matches("config.settings_parse", "config") {
-        checks.push(check_settings_parse().await);
+    let status = tokio::sync::OnceCell::new();
+    for check in options.selected()? {
+        checks.push(match check.id {
+            "config.settings_parse" => check_settings_parse().await,
+            "config.configs_dir" => check_configs_dir().await,
+            "config.current_profile" => check_current_profile().await,
+            "config.current_yaml" => check_current_yaml().await,
+            "version.binary_available" => check_binary_available().await,
+            "service.pid_state" => {
+                check_service_pid_state(status.get_or_init(ServiceManager::current_status).await)
+            }
+            "service.stale_pid" => {
+                check_stale_pid(status.get_or_init(ServiceManager::current_status).await)
+            }
+            "controller.external_controller" => check_external_controller().await,
+            "controller.api_reachable" => {
+                check_controller_api_reachable(
+                    status.get_or_init(ServiceManager::current_status).await,
+                )
+                .await
+            }
+            _ => unreachable!("unknown doctor metadata"),
+        });
     }
-    if filter.matches("config.configs_dir", "config") {
-        checks.push(check_configs_dir().await);
-    }
-    if filter.matches("config.current_profile", "config") {
-        checks.push(check_current_profile().await);
-    }
-    if filter.matches("config.current_yaml", "config") {
-        checks.push(check_current_yaml().await);
-    }
-    if filter.matches("version.binary_available", "version") {
-        checks.push(check_binary_available().await);
-    }
-    if filter.matches("service.pid_state", "service") {
-        checks.push(check_service_pid_state().await);
-    }
-    if filter.matches("service.stale_pid", "service") {
-        checks.push(check_stale_pid().await);
-    }
-    if filter.matches("controller.external_controller", "controller") {
-        checks.push(check_external_controller().await);
-    }
-    if filter.matches("controller.api_reachable", "controller") {
-        checks.push(check_controller_api_reachable().await);
-    }
-
-    DoctorReport {
+    Ok(DoctorReport {
         started_at_unix,
         finished_at_unix: unix_ts(),
         checks,
-    }
+    })
 }
 
-pub async fn fix_doctor(options: DoctorRunOptions) -> anyhow::Result<DoctorFixReport> {
-    let filter = CheckFilter::parse(options.only.as_deref());
+pub async fn fix_doctor(options: DoctorRunOptions) -> Result<DoctorFixReport> {
     let mut fixes = Vec::new();
-
-    if filter.matches("config.configs_dir", "config") {
-        if let Some(fix) = fix_configs_dir().await? {
-            fixes.push(fix);
+    for check in options.selected()? {
+        let fix = match check.id {
+            "config.configs_dir" => fix_configs_dir().await?,
+            "config.current_yaml" => fix_current_yaml().await?,
+            "service.stale_pid" => fix_stale_pid_at(&get_home_dir()?.join("mihomo.pid")).await?,
+            _ => continue,
+        };
+        if let Some(action) = fix {
+            fixes.push(action);
         }
     }
-    if filter.matches("config.current_yaml", "config") {
-        if let Some(fix) = fix_current_yaml().await? {
-            fixes.push(fix);
-        }
-    }
-    if filter.matches("controller.external_controller", "controller") {
-        if let Some(fix) = fix_external_controller().await? {
-            fixes.push(fix);
-        }
-    }
-    if filter.matches("service.stale_pid", "service") {
-        if let Some(fix) = fix_stale_pid().await? {
-            fixes.push(fix);
-        }
-    }
-
     Ok(DoctorFixReport { fixes })
 }
 
-#[derive(Debug, Default)]
-struct CheckFilter {
-    tokens: Vec<String>,
-}
-
-impl CheckFilter {
-    fn parse(raw: Option<&str>) -> Self {
-        let tokens = raw
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .map(|part| part.to_string())
-            .collect();
-        Self { tokens }
-    }
-
-    fn matches(&self, id: &str, category: &str) -> bool {
-        self.tokens.is_empty()
-            || self
-                .tokens
-                .iter()
-                .any(|token| token == id || token == category)
-    }
-}
-
 async fn check_settings_parse() -> DoctorCheckResult {
-    let manager = match ConfigManager::new() {
-        Ok(manager) => manager,
+    let settings_file = match get_home_dir() {
+        Ok(home) => home.join("config.toml"),
         Err(err) => return fail_result("config.settings_parse", "config", err.to_string(), None),
     };
-
-    let settings_file = home_settings_path(&manager);
     if !settings_file.exists() {
         return pass_result(
             "config.settings_parse",
@@ -465,7 +445,7 @@ async fn check_current_yaml() -> DoctorCheckResult {
     }
 
     match tokio::fs::read_to_string(&path).await {
-        Ok(content) => match serde_yaml::from_str::<serde_yaml::Value>(&content) {
+        Ok(content) => match yaml_serde::from_str::<yaml_serde::Value>(&content) {
             Ok(_) => pass_result(
                 "config.current_yaml",
                 "config",
@@ -512,9 +492,14 @@ async fn check_binary_available() -> DoctorCheckResult {
     }
 }
 
-async fn check_service_pid_state() -> DoctorCheckResult {
-    let service = ServiceManager::new(PathBuf::from("mihomo"), PathBuf::from("config.yaml"));
-    match service.status().await {
+fn check_service_pid_state(status: &Result<ServiceStatus>) -> DoctorCheckResult {
+    match status {
+        Ok(ServiceStatus::Stale(pid)) => warn_result(
+            "service.pid_state",
+            "service",
+            &format!("Service is stopped but a record remains for PID {pid}"),
+            None,
+        ),
         Ok(ServiceStatus::Running(pid)) => pass_result(
             "service.pid_state",
             "service",
@@ -570,55 +555,28 @@ async fn check_external_controller() -> DoctorCheckResult {
     }
 }
 
-async fn check_stale_pid() -> DoctorCheckResult {
-    let pid_file = pid_file_path();
-    check_stale_pid_at(&pid_file).await
-}
-
-async fn check_stale_pid_at(pid_file: &Path) -> DoctorCheckResult {
-    if !pid_file.exists() {
-        return pass_result(
-            "service.stale_pid",
+fn check_stale_pid(status: &Result<ServiceStatus>) -> DoctorCheckResult {
+    let id = "service.stale_pid";
+    match status {
+        Ok(ServiceStatus::Stale(pid)) => warn_result(
+            id,
             "service",
-            "No pid file is present",
-            None,
-        );
-    }
-
-    match process::read_pid_record(pid_file).await {
-        Ok(record) => {
-            if process::is_process_alive_checked(record.pid, record.start_time) {
-                pass_result(
-                    "service.stale_pid",
-                    "service",
-                    &format!("pid file '{}' tracks a live process", pid_file.display()),
-                    None,
-                )
-            } else {
-                warn_result(
-                    "service.stale_pid",
-                    "service",
-                    &format!(
-                        "pid file '{}' points to stale process {}",
-                        pid_file.display(),
-                        record.pid
-                    ),
-                    Some("Run doctor fix --only service.stale_pid to remove it."),
-                )
-            }
-        }
-        Err(err) => warn_result(
-            "service.stale_pid",
+            &format!("Stale record for PID {pid}"),
+            Some("Run doctor fix --only service.stale_pid"),
+        ),
+        Ok(_) => pass_result(id, "service", "No stale service record", None),
+        Err(err) => fail_result(
+            id,
             "service",
-            &format!("pid file '{}' is invalid: {}", pid_file.display(), err),
-            Some("Run doctor fix --only service.stale_pid to remove it."),
+            err.to_string(),
+            Some("Verify the recorded process manually."),
         ),
     }
 }
 
-async fn check_controller_api_reachable() -> DoctorCheckResult {
-    match current_service_status().await {
-        Ok(ServiceStatus::Stopped) => {
+async fn check_controller_api_reachable(status: &Result<ServiceStatus>) -> DoctorCheckResult {
+    match status {
+        Ok(ServiceStatus::Stopped | ServiceStatus::Stale(_)) => {
             return skip_result(
                 "controller.api_reachable",
                 "controller",
@@ -691,7 +649,7 @@ async fn check_controller_api_reachable() -> DoctorCheckResult {
     }
 }
 
-async fn fix_configs_dir() -> anyhow::Result<Option<DoctorFixAction>> {
+async fn fix_configs_dir() -> Result<Option<DoctorFixAction>> {
     let manager = ConfigManager::new()?;
     let info = manager.get_config_dir_info()?;
     if info.path.is_dir() {
@@ -704,18 +662,18 @@ async fn fix_configs_dir() -> anyhow::Result<Option<DoctorFixAction>> {
     }))
 }
 
-async fn fix_current_yaml() -> anyhow::Result<Option<DoctorFixAction>> {
+async fn fix_current_yaml() -> Result<Option<DoctorFixAction>> {
     let manager = ConfigManager::new()?;
     let path = manager.get_current_path().await?;
     if path.exists() {
         let content = tokio::fs::read_to_string(&path).await?;
-        if serde_yaml::from_str::<serde_yaml::Value>(&content).is_ok() {
+        if yaml_serde::from_str::<yaml_serde::Value>(&content).is_ok() {
             return Ok(None);
         }
-        anyhow::bail!(
-            "refusing to overwrite invalid current config '{}'",
+        return Err(MihomoError::config(format!(
+            "Refusing to overwrite invalid current config '{}'",
             path.display()
-        );
+        )));
     }
     manager.ensure_default_config().await?;
     Ok(Some(DoctorFixAction {
@@ -724,62 +682,18 @@ async fn fix_current_yaml() -> anyhow::Result<Option<DoctorFixAction>> {
     }))
 }
 
-async fn fix_external_controller() -> anyhow::Result<Option<DoctorFixAction>> {
-    let manager = ConfigManager::new()?;
-    let before = manager.get_external_controller().await.ok();
-    let after = manager.ensure_external_controller().await?;
-    if before.as_deref() == Some(after.as_str()) {
+async fn fix_stale_pid_at(pid_file: &Path) -> Result<Option<DoctorFixAction>> {
+    if !matches!(
+        ServiceManager::status_at(pid_file).await?,
+        ServiceStatus::Stale(_)
+    ) {
         return Ok(None);
     }
-    Ok(Some(DoctorFixAction {
-        id: "controller.external_controller".to_string(),
-        summary: format!("Ensured external-controller resolves to '{}'", after),
-    }))
-}
-
-async fn fix_stale_pid() -> anyhow::Result<Option<DoctorFixAction>> {
-    let pid_file = pid_file_path();
-    fix_stale_pid_at(&pid_file).await
-}
-
-async fn fix_stale_pid_at(pid_file: &Path) -> anyhow::Result<Option<DoctorFixAction>> {
-    if !pid_file.exists() {
-        return Ok(None);
-    }
-
-    let should_remove = match process::read_pid_record(pid_file).await {
-        Ok(record) => !process::is_process_alive_checked(record.pid, record.start_time),
-        Err(_) => true,
-    };
-
-    if !should_remove {
-        return Ok(None);
-    }
-
     process::remove_pid_file(pid_file).await?;
     Ok(Some(DoctorFixAction {
         id: "service.stale_pid".to_string(),
         summary: format!("Removed stale pid file '{}'", pid_file.display()),
     }))
-}
-
-fn home_settings_path(manager: &ConfigManager) -> PathBuf {
-    current_home_of(manager).join("config.toml")
-}
-
-fn current_home_of(_manager: &ConfigManager) -> PathBuf {
-    get_home_dir().unwrap_or_else(|_| PathBuf::from("."))
-}
-
-async fn current_service_status() -> crate::core::Result<ServiceStatus> {
-    let service = ServiceManager::new(PathBuf::from("mihomo"), PathBuf::from("config.yaml"));
-    service.status().await
-}
-
-fn pid_file_path() -> PathBuf {
-    get_home_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("mihomo.pid")
 }
 
 fn unix_ts() -> u64 {

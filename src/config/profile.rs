@@ -22,7 +22,8 @@ impl Profile {
         }
 
         let content = tokio::fs::read_to_string(&self.path).await?;
-        serde_yaml::from_str::<serde_yaml::Value>(&content)?;
+        yaml_serde::from_str::<yaml_serde::Value>(&content)
+            .map_err(|err| crate::core::MihomoError::Yaml(Box::new(err)))?;
 
         Ok(())
     }

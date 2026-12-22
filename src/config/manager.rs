@@ -251,7 +251,8 @@ impl ConfigManager {
         let config_dir = self.resolve_config_dir()?;
         fs::create_dir_all(&config_dir).await?;
 
-        serde_yaml::from_str::<serde_yaml::Value>(content)?;
+        yaml_serde::from_str::<yaml_serde::Value>(content)
+            .map_err(|err| crate::core::MihomoError::Yaml(Box::new(err)))?;
 
         let path = config_dir.join(format!("{}.yaml", profile));
         fs::write(&path, content).await?;
@@ -366,7 +367,19 @@ impl ConfigManager {
         validate_profile_name(&profile)?;
         let path = self.resolve_config_dir()?.join(format!("{}.yaml", profile));
 
-        if !path.exists() {
+        if !path.try_exists()? {
+            if self
+                .read_settings_value()
+                .await?
+                .get("default")
+                .and_then(|d| d.get("profile"))
+                .is_some()
+            {
+                return Err(MihomoError::NotFound(format!(
+                    "Selected profile '{}' is missing",
+                    path.display()
+                )));
+            }
             log::info!("Default config '{}' not found, creating...", profile);
 
             let port = find_available_port(9090).ok_or_else(|| {
@@ -397,7 +410,8 @@ external-controller: 127.0.0.1:{}
         log::debug!("Reading external-controller from profile: {}", profile);
 
         let content = self.load(&profile).await?;
-        let config: serde_yaml::Value = serde_yaml::from_str(&content)?;
+        let config: yaml_serde::Value = yaml_serde::from_str(&content)
+            .map_err(|err| crate::core::MihomoError::Yaml(Box::new(err)))?;
 
         let controller = config
             .get("external-controller")
@@ -415,7 +429,8 @@ external-controller: 127.0.0.1:{}
     pub async fn ensure_external_controller(&self) -> Result<String> {
         let profile = self.get_current().await?;
         let content = self.load(&profile).await?;
-        let mut config: serde_yaml::Value = serde_yaml::from_str(&content)?;
+        let mut config: yaml_serde::Value = yaml_serde::from_str(&content)
+            .map_err(|err| crate::core::MihomoError::Yaml(Box::new(err)))?;
 
         let needs_update = match config.get("external-controller").and_then(|v| v.as_str()) {
             Some(controller) => {
@@ -472,14 +487,15 @@ external-controller: 127.0.0.1:{}
             let controller_addr = format!("127.0.0.1:{}", port);
             log::info!("Setting external-controller to {}", controller_addr);
 
-            if let serde_yaml::Value::Mapping(ref mut map) = config {
+            if let yaml_serde::Value::Mapping(ref mut map) = config {
                 map.insert(
-                    serde_yaml::Value::String("external-controller".to_string()),
-                    serde_yaml::Value::String(controller_addr.clone()),
+                    yaml_serde::Value::String("external-controller".to_string()),
+                    yaml_serde::Value::String(controller_addr.clone()),
                 );
             }
 
-            let updated_content = serde_yaml::to_string(&config)?;
+            let updated_content = yaml_serde::to_string(&config)
+                .map_err(|err| crate::core::MihomoError::Yaml(Box::new(err)))?;
             self.save(&profile, &updated_content).await?;
 
             Ok(format!("http://{}", controller_addr))

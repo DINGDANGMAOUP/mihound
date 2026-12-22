@@ -1,4 +1,4 @@
-use mihomo_rs::{ConfigManager, Result};
+use mihound::{ConfigManager, Result};
 
 #[tokio::main]
 async fn main() -> Result<()> {

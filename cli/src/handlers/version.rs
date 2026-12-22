@@ -1,5 +1,5 @@
-use crate::cli::{print_info, print_success, print_table, VersionAction};
-use crate::version::{Channel, VersionManager};
+use crate::{print_info, print_success, print_table, VersionAction};
+use mihound::version::{Channel, VersionManager};
 
 pub async fn handle_version(action: VersionAction) -> anyhow::Result<()> {
     match action {
@@ -69,7 +69,7 @@ pub async fn handle_list() -> anyhow::Result<()> {
 
 pub async fn handle_list_remote(limit: usize) -> anyhow::Result<()> {
     print_info(&format!("Fetching {} latest releases...", limit));
-    let releases = crate::version::fetch_releases(limit).await?;
+    let releases = mihound::version::fetch_releases(limit).await?;
     if releases.is_empty() {
         print_info("No releases found");
     } else {
