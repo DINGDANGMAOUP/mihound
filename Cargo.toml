@@ -76,3 +76,15 @@ required-features = ["local"]
 [[example]]
 name = "08_complete_workflow"
 required-features = ["local"]
+
+[[example]]
+name = "11_bundled_kernel"
+required-features = ["local"]
+
+[[example]]
+name = "14_reconnect"
+required-features = ["local"]
+
+[[example]]
+name = "15_profile_editor"
+required-features = ["local"]
