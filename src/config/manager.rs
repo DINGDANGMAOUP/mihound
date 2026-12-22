@@ -252,7 +252,7 @@ impl ConfigManager {
         fs::create_dir_all(&config_dir).await?;
 
         yaml_serde::from_str::<yaml_serde::Value>(content)
-            .map_err(|err| crate::core::MihomoError::Yaml(Box::new(err)))?;
+            .map_err(crate::core::MihomoError::yaml)?;
 
         let path = config_dir.join(format!("{}.yaml", profile));
         fs::write(&path, content).await?;
@@ -410,8 +410,8 @@ external-controller: 127.0.0.1:{}
         log::debug!("Reading external-controller from profile: {}", profile);
 
         let content = self.load(&profile).await?;
-        let config: yaml_serde::Value = yaml_serde::from_str(&content)
-            .map_err(|err| crate::core::MihomoError::Yaml(Box::new(err)))?;
+        let config: yaml_serde::Value =
+            yaml_serde::from_str(&content).map_err(crate::core::MihomoError::yaml)?;
 
         let controller = config
             .get("external-controller")
@@ -429,8 +429,8 @@ external-controller: 127.0.0.1:{}
     pub async fn ensure_external_controller(&self) -> Result<String> {
         let profile = self.get_current().await?;
         let content = self.load(&profile).await?;
-        let mut config: yaml_serde::Value = yaml_serde::from_str(&content)
-            .map_err(|err| crate::core::MihomoError::Yaml(Box::new(err)))?;
+        let mut config: yaml_serde::Value =
+            yaml_serde::from_str(&content).map_err(crate::core::MihomoError::yaml)?;
 
         let needs_update = match config.get("external-controller").and_then(|v| v.as_str()) {
             Some(controller) => {
@@ -494,8 +494,8 @@ external-controller: 127.0.0.1:{}
                 );
             }
 
-            let updated_content = yaml_serde::to_string(&config)
-                .map_err(|err| crate::core::MihomoError::Yaml(Box::new(err)))?;
+            let updated_content =
+                yaml_serde::to_string(&config).map_err(crate::core::MihomoError::yaml)?;
             self.save(&profile, &updated_content).await?;
 
             Ok(format!("http://{}", controller_addr))

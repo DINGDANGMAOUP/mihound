@@ -14,13 +14,19 @@ pub mod version;
 
 #[cfg(feature = "local")]
 pub use config::{ConfigDirInfo, ConfigDirSource, ConfigManager, Profile};
-pub use connection::ConnectionManager;
-pub use core::{MihomoClient, MihomoError, Result};
+pub use connection::{
+    CloseOutcome, Connection, ConnectionFilter, ConnectionMetadata, ConnectionSnapshot,
+};
+pub use core::{
+    ClientOptions, ControllerConfig, Diagnostic, ErrorCode, ErrorDetail, LogEntry, LogLevel,
+    MemoryData, MihomoClient, MihomoError, Operation, ReloadSource, Result, RoutingMode,
+    RuntimePatch, Subscription, TrafficData, TunConfig, Version,
+};
 #[cfg(feature = "local")]
 pub use doctor::{
     DoctorCheckResult, DoctorExplain, DoctorFixAction, DoctorFixReport, DoctorReport, DoctorStatus,
 };
-pub use proxy::ProxyManager;
+pub use proxy::{DelayHistory, ProxiesResponse, ProxyGroup, ProxyInfo, ProxyNode};
 #[cfg(feature = "local")]
 pub use service::{ServiceManager, ServiceStatus};
 #[cfg(feature = "local")]

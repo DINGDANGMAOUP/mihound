@@ -1,4 +1,5 @@
 use crate::print_info;
+use futures_util::StreamExt;
 use mihound::config::ConfigManager;
 use mihound::core::MihomoClient;
 
@@ -8,9 +9,12 @@ pub async fn handle_logs(level: Option<String>) -> anyhow::Result<()> {
     let client = MihomoClient::new(&url, None)?;
     print_info("Streaming logs... (Press Ctrl+C to stop)");
 
-    let mut rx = client.stream_logs(level.as_deref()).await?;
-    while let Some(log) = rx.recv().await {
-        println!("{}", log);
+    let mut rx = client
+        .stream_log_entries(level.as_deref().map(str::parse).transpose()?)
+        .await?;
+    while let Some(log) = rx.next().await {
+        let log = log?;
+        println!("[{}] {}", log.level, log.payload);
     }
 
     Ok(())
@@ -23,7 +27,8 @@ pub async fn handle_traffic() -> anyhow::Result<()> {
     print_info("Streaming traffic... (Press Ctrl+C to stop)");
 
     let mut rx = client.stream_traffic().await?;
-    while let Some(traffic) = rx.recv().await {
+    while let Some(traffic) = rx.next().await {
+        let traffic = traffic?;
         println!(
             "↑ {} KB/s  ↓ {} KB/s",
             traffic.up / 1024,

@@ -1,8 +1,7 @@
 //! First installation in an empty MIHOMO_HOME, with MIHOMO_CONFIGS_DIR unset.
 //! Downloads a kernel and starts a real service with the generated local profile.
 use mihound::{
-    start_service, stop_service, Channel, ConfigManager, ConnectionManager, MihomoClient,
-    ProxyManager, Result, VersionManager,
+    start_service, stop_service, Channel, ConfigManager, MihomoClient, Result, VersionManager,
 };
 
 #[tokio::main]
@@ -25,11 +24,11 @@ async fn main() -> Result<()> {
 }
 
 async fn print_runtime_data(client: MihomoClient) -> Result<()> {
-    let pm = ProxyManager::new(client.clone());
-    let conn = ConnectionManager::new(client);
+    let groups = client.get_proxies().await?;
+    let snapshot = client.get_connections().await?;
 
-    println!("proxy groups: {}", pm.list_groups().await?.len());
-    println!("connections: {}", conn.list().await?.len());
+    println!("proxy groups: {}", groups.groups().count());
+    println!("connections: {}", snapshot.connections.len());
 
     Ok(())
 }

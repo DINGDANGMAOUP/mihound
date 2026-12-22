@@ -27,7 +27,9 @@ pub async fn run_cli_command_with_exit(command: Commands) -> anyhow::Result<i32>
         Commands::Logs { level } => telemetry::handle_logs(level).await.map(|_| 0),
         Commands::Traffic => telemetry::handle_traffic().await.map(|_| 0),
         Commands::Memory => telemetry::handle_memory().await.map(|_| 0),
-        Commands::Connection { action } => connection::handle_connection(action).await.map(|_| 0),
+        Commands::Connection { action } => connection::handle_connection(action.normalize())
+            .await
+            .map(|_| 0),
         Commands::Doctor { action } => doctor::handle_doctor(action).await,
     }
 }

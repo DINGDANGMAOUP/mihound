@@ -1,24 +1,13 @@
-use mihound::{MihomoClient, ProxyManager};
+use mihound::MihomoClient;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let controller = std::env::var("MIHOMO_CONTROLLER")?;
     let client = MihomoClient::new(&controller, std::env::var("MIHOMO_SECRET").ok())?;
-    let pm = ProxyManager::new(client);
-
-    let groups = pm.list_groups().await?;
-    println!("groups: {}", groups.len());
-
-    let nodes = pm.list_proxies().await?;
-    println!("nodes: {}", nodes.len());
-
-    if let Some(group) = groups.first() {
-        println!(
-            "group {} current={}",
-            group.name,
-            pm.get_current(&group.name).await?
-        );
+    let snapshot = client.get_proxies().await?;
+    println!("nodes: {}", snapshot.nodes().count());
+    for group in snapshot.groups() {
+        println!("{} -> {}", group.name, group.now.unwrap_or("-"));
     }
-
     Ok(())
 }

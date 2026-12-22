@@ -1,78 +1,49 @@
 use crate::{print_info, print_success, print_table, ConnectionAction};
-use anyhow::bail;
-use mihound::config::ConfigManager;
-use mihound::connection::ConnectionManager;
-use mihound::core::{Connection, MihomoClient};
+use anyhow::{bail, ensure};
+use futures_util::StreamExt;
+use mihound::{
+    CloseOutcome, ConfigManager, Connection, ConnectionFilter, ConnectionSnapshot, MihomoClient,
+};
 use std::cmp::Reverse;
-use std::io::{self, Write};
-
-enum CloseTarget {
-    Id(String),
-    All,
-    Host(String),
-    Process(String),
-}
+use std::io::{self, IsTerminal, Write};
 
 pub async fn handle_connection(action: ConnectionAction) -> anyhow::Result<()> {
     let cm = ConfigManager::new()?;
     let url = cm.get_external_controller().await?;
     let client = MihomoClient::new(&url, None)?;
-    let conn_mgr = ConnectionManager::new(client);
 
     match action {
-        ConnectionAction::List { host, process } => {
-            let connections =
-                load_connections(&conn_mgr, host.as_deref(), process.as_deref()).await?;
-            render_connection_list(&connections, host.as_deref(), process.as_deref());
+        ConnectionAction::List {
+            host,
+            process,
+            rule,
+        } => {
+            let snapshot = client.get_connections().await?;
+            let connections = snapshot.matching(ConnectionFilter {
+                host: host.as_deref(),
+                process: process.as_deref(),
+                rule: rule.as_deref(),
+            })?;
+            render_list(connections);
         }
         ConnectionAction::Stats => {
-            let (download, upload, count) = conn_mgr.get_statistics().await?;
-            println!("Connection Statistics:");
-            println!("  Active Connections: {}", count);
-            println!(
-                "  Total Download:     {:.2} MB",
-                download as f64 / 1024.0 / 1024.0
-            );
-            println!(
-                "  Total Upload:       {:.2} MB",
-                upload as f64 / 1024.0 / 1024.0
-            );
+            let snapshot = client.get_connections().await?;
+            render_stats(&snapshot);
         }
         ConnectionAction::Stream => {
-            print_info("Streaming connections... (Press Ctrl+C to stop)");
-            let mut rx = conn_mgr.stream().await?;
-            let mut update_count = 0;
-
-            while let Some(snapshot) = rx.recv().await {
-                update_count += 1;
-                println!("\n=== Update #{} ===", update_count);
-                println!(
-                    "Download: {:.2} MB | Upload: {:.2} MB | Connections: {}",
-                    snapshot.download_total as f64 / 1024.0 / 1024.0,
-                    snapshot.upload_total as f64 / 1024.0 / 1024.0,
-                    snapshot.connections.len()
-                );
-
-                if !snapshot.connections.is_empty() {
-                    let mut sorted = snapshot.connections.clone();
-                    sorted
-                        .sort_by_key(|connection| Reverse(connection.download + connection.upload));
-                    println!("\nTop 3 by traffic:");
-                    for (i, conn) in sorted.iter().take(3).enumerate() {
-                        let host = if !conn.metadata.host.is_empty() {
-                            &conn.metadata.host
-                        } else {
-                            &conn.metadata.destination_ip
-                        };
-                        println!(
-                            "  {}. {} - ↓{:.1}KB ↑{:.1}KB",
-                            i + 1,
-                            host,
-                            conn.download as f64 / 1024.0,
-                            conn.upload as f64 / 1024.0
-                        );
-                    }
+            let mut stream = client.stream_connections().await?;
+            eprintln!("Streaming connections (Ctrl+C to stop)");
+            while let Some(snapshot) = stream.next().await {
+                let snapshot = snapshot?;
+                render_stats(&snapshot);
+                let mut top: Vec<_> = snapshot.connections.iter().collect();
+                let key = |c: &&Connection| Reverse(u128::from(c.download) + u128::from(c.upload));
+                if top.len() > 3 {
+                    top.select_nth_unstable_by_key(3, key);
+                    top.truncate(3);
                 }
+                top.sort_by_key(key);
+                render_list(top);
             }
         }
         ConnectionAction::Close {
@@ -83,237 +54,113 @@ pub async fn handle_connection(action: ConnectionAction) -> anyhow::Result<()> {
             process,
             force,
         } => {
-            let target = parse_close_target(legacy_id, id, all, host, process)?;
-            execute_close(&conn_mgr, target, force).await?;
-        }
-        ConnectionAction::CloseAll { force } => {
-            execute_close(&conn_mgr, CloseTarget::All, force).await?;
-        }
-        ConnectionAction::FilterHost { host } => {
-            let connections = load_connections(&conn_mgr, Some(&host), None).await?;
-            render_connection_list(&connections, Some(&host), None);
-        }
-        ConnectionAction::FilterProcess { process } => {
-            let connections = load_connections(&conn_mgr, None, Some(&process)).await?;
-            render_connection_list(&connections, None, Some(&process));
-        }
-        ConnectionAction::CloseByHost { host, force } => {
-            execute_close(&conn_mgr, CloseTarget::Host(host), force).await?;
-        }
-        ConnectionAction::CloseByProcess { process, force } => {
-            execute_close(&conn_mgr, CloseTarget::Process(process), force).await?;
-        }
-    }
-
-    Ok(())
-}
-
-fn connection_host_label(connection: &Connection) -> String {
-    if !connection.metadata.host.is_empty() {
-        connection.metadata.host.clone()
-    } else {
-        format!(
-            "{}:{}",
-            connection.metadata.destination_ip, connection.metadata.destination_port
-        )
-    }
-}
-
-fn connection_chain_label(connection: &Connection) -> String {
-    if !connection.chains.is_empty() {
-        connection.chains.join(" -> ")
-    } else {
-        "-".to_string()
-    }
-}
-
-async fn load_connections(
-    conn_mgr: &ConnectionManager,
-    host: Option<&str>,
-    process: Option<&str>,
-) -> mihound::core::Result<Vec<Connection>> {
-    let mut connections = conn_mgr.list().await?;
-    if let Some(host_filter) = host {
-        connections.retain(|c| {
-            c.metadata.host.contains(host_filter) || c.metadata.destination_ip.contains(host_filter)
-        });
-    }
-    if let Some(process_filter) = process {
-        connections.retain(|c| c.metadata.process_path.contains(process_filter));
-    }
-    Ok(connections)
-}
-
-fn render_connection_list(connections: &[Connection], host: Option<&str>, process: Option<&str>) {
-    if connections.is_empty() {
-        match (host, process) {
-            (Some(host), Some(process)) => print_info(&format!(
-                "No connections found for host '{}' and process '{}'",
-                host, process
-            )),
-            (Some(host), None) => print_info(&format!("No connections found for host '{}'", host)),
-            (None, Some(process)) => {
-                print_info(&format!("No connections found for process '{}'", process))
+            if let Some(id) = id.or(legacy_id) {
+                client.close_connection(&id).await?;
+                print_success(&format!("Close request accepted for {id}"));
+                return Ok(());
             }
-            (None, None) => print_info("No active connections"),
+            ensure!(
+                force || (io::stdin().is_terminal() && io::stderr().is_terminal()),
+                "Batch closes in non-interactive mode require --force"
+            );
+            if all {
+                if force || confirm("Close all connections, including new ones")? {
+                    client.close_all_connections().await?;
+                    print_success("Close-all request accepted");
+                }
+                return Ok(());
+            }
+            let snapshot = client.get_connections().await?;
+            let ids: Vec<_> = snapshot
+                .matching(ConnectionFilter {
+                    host: host.as_deref(),
+                    process: process.as_deref(),
+                    rule: None,
+                })?
+                .map(|c| c.id.as_str())
+                .collect();
+            if ids.is_empty() {
+                print_info("No matching connections");
+                return Ok(());
+            }
+            if !force
+                && !confirm(&format!(
+                    "Submit close requests for {} matching connections",
+                    ids.len()
+                ))?
+            {
+                return Ok(());
+            }
+            let mut accepted = 0;
+            for (id, outcome) in client.close_many(ids.iter().copied()).await {
+                match outcome {
+                    CloseOutcome::Accepted => accepted += 1,
+                    CloseOutcome::Rejected(err) => eprintln!("{id} rejected: {err}"),
+                    CloseOutcome::Unknown(err) => eprintln!("{id} outcome unknown: {err}"),
+                }
+            }
+            println!("{accepted} of {} close requests accepted", ids.len());
+            if accepted != ids.len() {
+                bail!(
+                    "Some close requests failed or have an unknown outcome. Check the current list"
+                );
+            }
         }
-        return;
+        _ => unreachable!("legacy actions are normalized before dispatch"),
     }
-
-    if process.is_some() {
-        let rows: Vec<Vec<String>> = connections
-            .iter()
-            .map(|c| {
-                vec![
-                    super::truncate_for_display(&c.id, 8),
-                    connection_host_label(c),
-                    c.metadata.process_path.clone(),
-                    format!("{:.1} KB", c.download as f64 / 1024.0),
-                    format!("{:.1} KB", c.upload as f64 / 1024.0),
-                ]
-            })
-            .collect();
-        print_table(&["ID", "Host", "Process", "Download", "Upload"], rows);
-    } else {
-        let rows: Vec<Vec<String>> = connections
-            .iter()
-            .map(|c| {
-                vec![
-                    super::truncate_for_display(&c.id, 8),
-                    connection_host_label(c),
-                    connection_chain_label(c),
-                    format!("{:.1} KB", c.download as f64 / 1024.0),
-                    format!("{:.1} KB", c.upload as f64 / 1024.0),
-                ]
-            })
-            .collect();
-        print_table(&["ID", "Host", "Chain", "Download", "Upload"], rows);
-    }
-
-    match (host, process) {
-        (Some(host), Some(process)) => println!(
-            "\nFound {} connection(s) for host '{}' and process '{}'",
-            connections.len(),
-            host,
-            process
-        ),
-        (Some(host), None) => {
-            println!("\nFound {} connection(s) for '{}'", connections.len(), host)
-        }
-        (None, Some(process)) => println!(
-            "\nFound {} connection(s) for process '{}'",
-            connections.len(),
-            process
-        ),
-        (None, None) => println!("\nTotal connections: {}", connections.len()),
-    }
-}
-
-fn parse_close_target(
-    legacy_id: Option<String>,
-    id: Option<String>,
-    all: bool,
-    host: Option<String>,
-    process: Option<String>,
-) -> anyhow::Result<CloseTarget> {
-    let selected = legacy_id.is_some() as u8
-        + id.is_some() as u8
-        + all as u8
-        + host.is_some() as u8
-        + process.is_some() as u8;
-    if selected != 1 {
-        bail!("Specify exactly one of ID, --id, --all, --host, or --process");
-    }
-
-    if let Some(id) = legacy_id.or(id) {
-        return Ok(CloseTarget::Id(id));
-    }
-    if all {
-        return Ok(CloseTarget::All);
-    }
-    if let Some(host) = host {
-        return Ok(CloseTarget::Host(host));
-    }
-    if let Some(process) = process {
-        return Ok(CloseTarget::Process(process));
-    }
-
-    bail!("Specify exactly one of ID, --id, --all, --host, or --process");
+    Ok(())
 }
 
 fn confirm(prompt: &str) -> anyhow::Result<bool> {
-    print!("{}", prompt);
-    io::stdout().flush()?;
+    eprint!("{prompt}? [y/N] ");
+    io::stderr().flush()?;
     let mut input = String::new();
     io::stdin().read_line(&mut input)?;
-    Ok(input.trim().eq_ignore_ascii_case("y"))
+    let yes = input.trim().eq_ignore_ascii_case("y");
+    if !yes {
+        eprintln!("Cancelled");
+    }
+    Ok(yes)
 }
 
-async fn execute_close(
-    conn_mgr: &ConnectionManager,
-    target: CloseTarget,
-    force: bool,
-) -> anyhow::Result<()> {
-    match target {
-        CloseTarget::Id(id) => {
-            conn_mgr.close(&id).await?;
-            print_success(&format!(
-                "Closed connection {}",
-                super::truncate_for_display(&id, 8)
-            ));
-        }
-        CloseTarget::All => {
-            if !force && !confirm("Are you sure you want to close all connections? [y/N]: ")? {
-                print_info("Cancelled");
-                return Ok(());
-            }
-            conn_mgr.close_all().await?;
-            print_success("Closed all connections");
-        }
-        CloseTarget::Host(host) => {
-            let connections = load_connections(conn_mgr, Some(&host), None).await?;
-            if connections.is_empty() {
-                print_info(&format!("No connections found for host '{}'", host));
-                return Ok(());
-            }
-            if !force
-                && !confirm(&format!(
-                    "About to close {} connection(s) for host '{}'. Continue? [y/N]: ",
-                    connections.len(),
-                    host
-                ))?
-            {
-                print_info("Cancelled");
-                return Ok(());
-            }
-            let count = conn_mgr.close_by_host(&host).await?;
-            print_success(&format!(
-                "Closed {} connection(s) for host '{}'",
-                count, host
-            ));
-        }
-        CloseTarget::Process(process) => {
-            let connections = load_connections(conn_mgr, None, Some(&process)).await?;
-            if connections.is_empty() {
-                print_info(&format!("No connections found for process '{}'", process));
-                return Ok(());
-            }
-            if !force
-                && !confirm(&format!(
-                    "About to close {} connection(s) for process '{}'. Continue? [y/N]: ",
-                    connections.len(),
-                    process
-                ))?
-            {
-                print_info("Cancelled");
-                return Ok(());
-            }
-            let count = conn_mgr.close_by_process(&process).await?;
-            print_success(&format!(
-                "Closed {} connection(s) for process '{}'",
-                count, process
-            ));
-        }
+fn render_stats(snapshot: &ConnectionSnapshot) {
+    println!(
+        "{} connections, {:.2} MiB downloaded, {:.2} MiB uploaded",
+        snapshot.connections.len(),
+        snapshot.download_total as f64 / 1048576.0,
+        snapshot.upload_total as f64 / 1048576.0
+    );
+}
+
+fn render_list<'a>(connections: impl IntoIterator<Item = &'a Connection>) {
+    let rows: Vec<_> = connections
+        .into_iter()
+        .map(|c| {
+            let meta = &c.metadata;
+            let host = if meta.host.is_empty() {
+                &meta.destination_ip
+            } else {
+                &meta.host
+            };
+            vec![
+                c.id.clone(),
+                format!("{}:{}", host, meta.destination_port),
+                meta.process_path.clone(),
+                c.rule.clone(),
+                c.chains.join(" -> "),
+                format!("{:.1} KiB", c.download as f64 / 1024.0),
+                format!("{:.1} KiB", c.upload as f64 / 1024.0),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        print_info("No matching connections");
+    } else {
+        print_table(
+            &[
+                "ID", "Host", "Process", "Rule", "Chain", "Download", "Upload",
+            ],
+            rows,
+        );
     }
-    Ok(())
 }

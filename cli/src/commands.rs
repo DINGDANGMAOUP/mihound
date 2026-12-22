@@ -287,7 +287,7 @@ pub enum ProxyAction {
     #[command(about = "List proxy nodes")]
     List,
 
-    #[command(about = "List selectable proxy groups")]
+    #[command(about = "List proxy groups")]
     Groups,
 
     #[command(about = "Select a proxy for a group")]
@@ -304,7 +304,7 @@ pub enum ProxyAction {
         proxy: Option<String>,
         #[arg(short, long, default_value = "http://www.gstatic.com/generate_204")]
         url: String,
-        #[arg(short, long, default_value = "5000")]
+        #[arg(short, long, default_value = "5000", value_parser = clap::value_parser!(u32).range(1..=32767), help = "Measure for up to 1 to 32767 milliseconds")]
         timeout: u32,
     },
 
@@ -316,10 +316,12 @@ pub enum ProxyAction {
 pub enum ConnectionAction {
     #[command(about = "List active connections")]
     List {
-        #[arg(long, help = "Filter by host name or IP")]
+        #[arg(long, value_parser = non_blank, help = "Filter by host name or IP")]
         host: Option<String>,
-        #[arg(long, help = "Filter by process name")]
+        #[arg(long, value_parser = non_blank, help = "Filter by process name")]
         process: Option<String>,
+        #[arg(long, value_parser = non_blank, help = "Filter by rule")]
+        rule: Option<String>,
     },
 
     #[command(about = "Show connection statistics")]
@@ -328,22 +330,18 @@ pub enum ConnectionAction {
     #[command(about = "Stream connections in real-time")]
     Stream,
 
-    #[command(about = "Close connections")]
+    #[command(about = "Close connections", group(clap::ArgGroup::new("target")
+        .required(true).args(["legacy_id", "id", "all", "host", "process"])))]
     Close {
-        #[arg(
-            value_name = "ID",
-            help = "Connection ID (legacy positional form)",
-            conflicts_with_all = ["id", "all", "host", "process"],
-            required = false
-        )]
+        #[arg(value_name = "ID", value_parser = parse_id)]
         legacy_id: Option<String>,
-        #[arg(long, help = "Connection ID", conflicts_with_all = ["legacy_id", "all", "host", "process"])]
+        #[arg(long, value_parser = parse_id)]
         id: Option<String>,
-        #[arg(long, help = "Close all connections", conflicts_with_all = ["legacy_id", "id", "host", "process"], default_value_t = false)]
+        #[arg(long, help = "Close all connections at execution time")]
         all: bool,
-        #[arg(long, help = "Close by host name or IP", conflicts_with_all = ["legacy_id", "id", "all", "process"])]
+        #[arg(long, value_parser = non_blank, help = "Close by host name or IP")]
         host: Option<String>,
-        #[arg(long, help = "Close by process name", conflicts_with_all = ["legacy_id", "id", "all", "host"])]
+        #[arg(long, value_parser = non_blank, help = "Close by process name")]
         process: Option<String>,
         #[arg(
             short,
@@ -367,19 +365,19 @@ pub enum ConnectionAction {
 
     #[command(about = "Filter connections by host", hide = true)]
     FilterHost {
-        #[arg(help = "Host name or IP to filter")]
+        #[arg(value_parser = non_blank, help = "Host name or IP to filter")]
         host: String,
     },
 
     #[command(about = "Filter connections by process", hide = true)]
     FilterProcess {
-        #[arg(help = "Process name to filter")]
+        #[arg(value_parser = non_blank, help = "Process name to filter")]
         process: String,
     },
 
     #[command(about = "Close connections by host", hide = true)]
     CloseByHost {
-        #[arg(help = "Host name or IP")]
+        #[arg(value_parser = non_blank, help = "Host name or IP")]
         host: String,
         #[arg(
             short,
@@ -392,7 +390,7 @@ pub enum ConnectionAction {
 
     #[command(about = "Close connections by process", hide = true)]
     CloseByProcess {
-        #[arg(help = "Process name")]
+        #[arg(value_parser = non_blank, help = "Process name")]
         process: String,
         #[arg(
             short,
@@ -402,4 +400,60 @@ pub enum ConnectionAction {
         )]
         force: bool,
     },
+}
+
+fn non_blank(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err("A non-empty value is required".into());
+    }
+    Ok(value.to_owned())
+}
+
+fn parse_id(value: &str) -> Result<String, String> {
+    if matches!(value, "." | "..") {
+        return Err("Invalid connection ID".into());
+    }
+    non_blank(value)
+}
+
+impl ConnectionAction {
+    pub fn normalize(self) -> Self {
+        match self {
+            Self::FilterHost { host } => Self::List {
+                host: Some(host),
+                process: None,
+                rule: None,
+            },
+            Self::FilterProcess { process } => Self::List {
+                host: None,
+                process: Some(process),
+                rule: None,
+            },
+            Self::CloseAll { force } => Self::Close {
+                legacy_id: None,
+                id: None,
+                all: true,
+                host: None,
+                process: None,
+                force,
+            },
+            Self::CloseByHost { host, force } => Self::Close {
+                legacy_id: None,
+                id: None,
+                all: false,
+                host: Some(host),
+                process: None,
+                force,
+            },
+            Self::CloseByProcess { process, force } => Self::Close {
+                legacy_id: None,
+                id: None,
+                all: false,
+                host: None,
+                process: Some(process),
+                force,
+            },
+            action => action,
+        }
+    }
 }

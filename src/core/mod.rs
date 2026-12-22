@@ -8,8 +8,8 @@ pub mod types;
 #[cfg(feature = "local")]
 pub mod validate;
 
-pub use client::MihomoClient;
-pub use error::{ErrorCode, MihomoError, Result};
+pub use client::{ClientOptions, MihomoClient, Subscription};
+pub use error::{Diagnostic, ErrorCode, ErrorDetail, MihomoError, Operation, Result};
 #[cfg(feature = "local")]
 pub use home::get_home_dir;
 #[cfg(feature = "local")]
