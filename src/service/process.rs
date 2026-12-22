@@ -1,45 +1,12 @@
 use crate::core::{MihomoError, Result};
-use std::path::Path;
-use std::process::{Command, Stdio};
 use sysinfo::{Pid, ProcessStatus, ProcessesToUpdate, System};
-use tokio::fs;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PidRecord {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PidRecord {
     pub pid: u32,
     pub start_time: Option<u64>,
-}
-
-pub async fn spawn_daemon(binary: &Path, config: &Path) -> Result<u32> {
-    if !binary.exists() {
-        return Err(MihomoError::NotFound(format!(
-            "Binary not found: {}",
-            binary.display()
-        )));
-    }
-
-    if !config.exists() {
-        return Err(MihomoError::NotFound(format!(
-            "Config not found: {}",
-            config.display()
-        )));
-    }
-
-    let config_dir = config.parent().unwrap_or_else(|| Path::new("."));
-
-    let child = Command::new(binary)
-        .arg("-d")
-        .arg(config_dir)
-        .arg("-f")
-        .arg(config)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| MihomoError::Service(format!("Failed to spawn process: {}", e)))?;
-
-    let pid = child.id();
-    Ok(pid)
+    #[cfg(target_os = "linux")]
+    pub linux_start: Option<String>,
 }
 
 // sysinfo can also omit an inaccessible process. Only an OS-confirmed
@@ -86,28 +53,59 @@ fn inspect<T>(pid: u32, read: impl FnOnce(&sysinfo::Process) -> Result<T>) -> Re
     }
 }
 
-pub(crate) fn start_time(pid: u32) -> Result<Option<u64>> {
+pub(super) fn start_time(pid: u32) -> Result<Option<u64>> {
     inspect(pid, |p| Ok(p.start_time()))
 }
 
+// Linux reports the task's original start in ticks since boot. Converting it
+// to wall time on every lookup can change the result after a VM resumes.
+#[cfg(target_os = "linux")]
+pub(super) fn linux_start(pid: u32) -> Result<String> {
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
+    // Field 2 (comm) can contain spaces, ')' and non-UTF8 bytes. The fields
+    // after its final ')' start at 3, so starttime (22) is at offset 19.
+    let ticks = stat
+        .rsplit(|&b| b == b')')
+        .next()
+        .and_then(|tail| std::str::from_utf8(tail).ok())
+        .and_then(|tail| tail.split_ascii_whitespace().nth(19))
+        .and_then(|ticks| ticks.parse::<u64>().ok())
+        .ok_or_else(|| MihomoError::Service(format!("Cannot read start ticks of PID {pid}")))?;
+    Ok(format!("{}:{ticks}", boot.trim()))
+}
+
 impl PidRecord {
-    pub(crate) fn matches(self) -> Result<bool> {
-        let Some(actual) = start_time(self.pid)? else {
-            return Ok(false);
-        };
+    fn same_process(&self, process: &sysinfo::Process) -> Result<bool> {
+        #[cfg(target_os = "linux")]
+        if let Some(expected) = &self.linux_start {
+            return match linux_start(self.pid) {
+                Ok(key) => Ok(*expected == key),
+                Err(MihomoError::Io(e))
+                    if e.kind() == std::io::ErrorKind::NotFound && missing(self.pid) =>
+                {
+                    Ok(false)
+                }
+                Err(error) => Err(error),
+            };
+        }
         let expected = self.start_time.ok_or_else(|| {
             MihomoError::Service(format!(
                 "Legacy PID {} is live but has no start time. Verify the process manually",
                 self.pid
             ))
         })?;
-        Ok(expected == actual)
+        Ok(expected == process.start_time())
     }
 
-    pub(crate) fn terminate(self) -> Result<()> {
+    pub(super) fn matches(&self) -> Result<bool> {
+        Ok(inspect(self.pid, |p| self.same_process(p))? == Some(true))
+    }
+
+    pub(super) fn terminate(&self) -> Result<()> {
         // Compare and signal the same process observation.
         let sent = inspect(self.pid, |p| {
-            if self.start_time != Some(p.start_time()) {
+            if !self.same_process(p)? {
                 return Ok(false);
             }
             #[cfg(unix)]
@@ -126,60 +124,25 @@ impl PidRecord {
     }
 }
 
-pub async fn read_pid_file(path: &Path) -> Result<u32> {
-    Ok(read_pid_record(path).await?.pid)
-}
+impl std::str::FromStr for PidRecord {
+    type Err = MihomoError;
 
-pub async fn read_pid_record(path: &Path) -> Result<PidRecord> {
-    let content = fs::read_to_string(path).await?;
-    let content = content.trim();
-
-    // New format: "<pid>:<start_time>"
-    if let Some((pid_str, start_time_str)) = content.split_once(':') {
-        let pid = pid_str
-            .trim()
-            .parse::<u32>()
-            .map_err(|e| MihomoError::Service(format!("Invalid PID in file: {}", e)))?;
-        let start_time = start_time_str
-            .trim()
-            .parse::<u64>()
-            .map_err(|e| MihomoError::Service(format!("Invalid start_time in PID file: {}", e)))?;
-        return Ok(PidRecord {
-            pid,
-            start_time: Some(start_time),
-        });
+    fn from_str(raw: &str) -> Result<Self> {
+        let invalid = |_| MihomoError::Service("Invalid legacy mihomo.pid record".into());
+        let (pid, start_time) = match raw.trim().split_once(':') {
+            Some((pid, start)) => (pid, Some(start.trim().parse::<u64>().map_err(invalid)?)),
+            None => (raw, None),
+        };
+        if start_time == Some(0) {
+            return Err(MihomoError::Service(
+                "Invalid start time in mihomo.pid".into(),
+            ));
+        }
+        Ok(Self {
+            pid: pid.trim().parse().map_err(invalid)?,
+            start_time,
+            #[cfg(target_os = "linux")]
+            linux_start: None,
+        })
     }
-
-    // Legacy format: "<pid>"
-    let pid = content
-        .parse::<u32>()
-        .map_err(|e| MihomoError::Service(format!("Invalid PID in file: {}", e)))?;
-
-    Ok(PidRecord {
-        pid,
-        start_time: None,
-    })
-}
-
-pub async fn write_pid_file(path: &Path, pid: u32) -> Result<()> {
-    write_pid_record(path, pid, None).await
-}
-
-pub async fn write_pid_record(path: &Path, pid: u32, start_time: Option<u64>) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).await?;
-    }
-    let content = match start_time {
-        Some(start_time) => format!("{}:{}", pid, start_time),
-        None => pid.to_string(),
-    };
-    fs::write(path, content).await?;
-    Ok(())
-}
-
-pub async fn remove_pid_file(path: &Path) -> Result<()> {
-    if path.exists() {
-        fs::remove_file(path).await?;
-    }
-    Ok(())
 }

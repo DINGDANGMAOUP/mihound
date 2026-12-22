@@ -1,134 +1,138 @@
-use super::channel::{fetch_latest, Channel};
-use super::download::Downloader;
-use crate::core::{get_home_dir, validate_version_name, ErrorCode, MihomoError, Result};
+use super::{channel, download, Channel};
+use crate::core::{home::same_path, validate_version_name, MihomoError, Result};
+use crate::MihomoHome;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering as CmpOrdering;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
-use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::fs;
 
-static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
-
+/// Installed kernel entry, independent of the running process.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionInfo {
+    /// Build directory name used by the version selection commands.
     pub version: String,
+    /// Directory containing the kernel executable.
     pub path: PathBuf,
-    pub is_default: bool,
+    /// Whether this build is selected for the next start.
+    pub selected: bool,
 }
 
+/// Manage kernel installations under one Home. Obtain this from [`MihomoHome::versions`].
 pub struct VersionManager {
     install_dir: PathBuf,
-    config_file: PathBuf,
+    home: MihomoHome,
 }
 
+pub(super) const BINARY: &str = if cfg!(windows) {
+    "mihomo.exe"
+} else {
+    "mihomo"
+};
+
 impl VersionManager {
-    pub fn new() -> Result<Self> {
-        let home = get_home_dir()?;
-        Self::with_home(home)
+    pub(crate) fn for_home(home: MihomoHome) -> Self {
+        Self {
+            install_dir: home.path().join("versions"),
+            home,
+        }
     }
 
-    pub fn with_home(home: PathBuf) -> Result<Self> {
-        let install_dir = home.join("versions");
-        let config_file = home.join("config.toml");
-
-        Ok(Self {
-            install_dir,
-            config_file,
-        })
+    /// Install a release by its exact tag. Reuse an existing complete build.
+    pub async fn install(&self, version: &str) -> Result<String> {
+        validate_version_name(version)?;
+        if self.installed(version)? {
+            return Ok(version.to_owned());
+        }
+        self.install_release(Some(version)).await
     }
 
-    pub async fn install(&self, version: &str) -> Result<()> {
-        validate_version_name(version).map_err(|_| {
-            MihomoError::version_with_code(
-                ErrorCode::InvalidVersion,
-                format!("Invalid version '{}'", version),
-            )
+    /// Resolve a channel and install its concrete build without switching the selection.
+    pub async fn install_channel(&self, channel: Channel) -> Result<String> {
+        self.install_release(channel.tag()).await
+    }
+
+    async fn install_release(&self, tag: Option<&str>) -> Result<String> {
+        let client = channel::client()?;
+        let package = channel::resolve(&client, tag).await?;
+        let version = &package.build;
+        if self.installed(version)? {
+            return Ok(package.build);
+        }
+
+        let staged = download::stage(&client, &package, &self.install_dir).await?;
+        let _lock = self.home.lock()?;
+        // Another writer may have installed the same build while we downloaded.
+        if !self.installed(version)? {
+            let target = self.install_dir.join(version);
+            if target.try_exists()? {
+                std::fs::remove_dir(&target).map_err(|e| {
+                    MihomoError::version(format!(
+                        "Inspect incomplete installation '{}': {e}",
+                        target.display()
+                    ))
+                })?;
+            }
+            std::fs::rename(staged.path(), target)?;
+        }
+        Ok(package.build)
+    }
+
+    /// Install the latest stable build and select it for the next launch.
+    pub async fn update(&self) -> Result<String> {
+        let version = self.install_channel(Channel::Stable).await?;
+        self.select(&version).await.map_err(|e| {
+            MihomoError::version(format!(
+                "{version} is installed but could not be selected: {e}"
+            ))
         })?;
-        fs::create_dir_all(&self.install_dir).await?;
+        Ok(version)
+    }
 
-        let version_dir = self.install_dir.join(version);
-        if version_dir.exists() {
-            return Err(MihomoError::version(format!(
-                "Version {} is already installed",
-                version
-            )));
-        }
-
-        let binary_name = if cfg!(windows) {
-            "mihomo.exe"
-        } else {
-            "mihomo"
+    fn installed(&self, version: &str) -> Result<bool> {
+        let path = self.install_dir.join(version).join(BINARY);
+        let metadata = match path.metadata() {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
         };
-
-        // Download to a temp file under install_dir to reduce cross-device rename failures.
-        let temp_path = self.temp_download_path(version, binary_name);
-
-        let downloader = Downloader::new();
-        if let Err(err) = downloader.download_version(version, &temp_path).await {
-            let _ = fs::remove_file(&temp_path).await;
-            return Err(err);
-        }
-
-        // Move to final location only after successful download
-        fs::create_dir_all(&version_dir).await?;
-        let binary_path = version_dir.join(binary_name);
-        if let Err(err) = fs::rename(&temp_path, &binary_path).await {
-            if err.kind() == std::io::ErrorKind::CrossesDevices {
-                if let Err(copy_err) = fs::copy(&temp_path, &binary_path).await {
-                    let _ = fs::remove_file(&temp_path).await;
-                    return Err(copy_err.into());
-                }
-                let _ = fs::remove_file(&temp_path).await;
-            } else {
-                let _ = fs::remove_file(&temp_path).await;
-                return Err(err.into());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o111 == 0 {
+                return Ok(false);
             }
         }
-
-        Ok(())
+        Ok(metadata.is_file() && metadata.len() > 0)
     }
 
-    fn temp_download_path(&self, version: &str, binary_name: &str) -> PathBuf {
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let seq = TEMP_FILE_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
-        self.install_dir.join(format!(
-            ".mihomo-{}-{}-{}-{}-{}.downloading",
-            version,
-            std::process::id(),
-            ts,
-            seq,
-            binary_name
-        ))
-    }
-
-    pub async fn install_channel(&self, channel: Channel) -> Result<String> {
-        let info = fetch_latest(channel).await?;
-        self.install(&info.version).await?;
-        Ok(info.version)
-    }
-
+    /// List complete installations, with semantic versions first in descending order.
     pub async fn list_installed(&self) -> Result<Vec<VersionInfo>> {
-        if !self.install_dir.exists() {
+        if !self.install_dir.try_exists()? {
             return Ok(vec![]);
         }
 
         let mut versions = vec![];
-        let default_version = self.get_default().await.ok();
+        let default_version = self.home.settings()?.default.version;
 
         let mut entries = fs::read_dir(&self.install_dir).await?;
         while let Some(entry) = entries.next_entry().await? {
-            if entry.file_type().await?.is_dir() {
-                let version = entry.file_name().to_string_lossy().to_string();
-                let is_default = default_version.as_ref() == Some(&version);
+            let version = entry.file_name().to_string_lossy().into_owned();
+            if !version.starts_with('.')
+                && validate_version_name(&version).is_ok()
+                && entry.file_type().await?.is_dir()
+                && self.installed(&version)?
+            {
+                let selected = match &default_version {
+                    Some(selected) if selected.eq_ignore_ascii_case(&version) => {
+                        same_path(&self.install_dir.join(selected), &entry.path())?
+                    }
+                    _ => false,
+                };
                 versions.push(VersionInfo {
                     version,
                     path: entry.path(),
-                    is_default,
+                    selected,
                 });
             }
         }
@@ -151,131 +155,73 @@ impl VersionManager {
         Version::parse(raw.trim_start_matches('v')).ok()
     }
 
-    pub async fn set_default(&self, version: &str) -> Result<()> {
-        validate_version_name(version).map_err(|_| {
-            MihomoError::version_with_code(
-                ErrorCode::InvalidVersion,
-                format!("Invalid version '{}'", version),
-            )
-        })?;
-        let version_dir = self.install_dir.join(version);
-        if !version_dir.exists() {
-            return Err(MihomoError::NotFound(format!(
-                "Version {} is not installed",
-                version
-            )));
-        }
-
-        if let Some(parent) = self.config_file.parent() {
-            fs::create_dir_all(parent).await?;
-        }
-
-        let mut config = if self.config_file.exists() {
-            let content = fs::read_to_string(&self.config_file).await?;
-            toml::from_str::<toml::Value>(&content)
-                .map_err(|e| MihomoError::config(format!("Invalid config: {}", e)))?
-        } else {
-            toml::Value::Table(toml::map::Map::new())
-        };
-
-        if let toml::Value::Table(ref mut table) = config {
-            let default_table = table
-                .entry("default".to_string())
-                .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
-            if let toml::Value::Table(ref mut default) = default_table {
-                default.insert(
-                    "version".to_string(),
-                    toml::Value::String(version.to_string()),
-                );
-            }
-        }
-
-        let content = toml::to_string(&config)
-            .map_err(|e| MihomoError::config(format!("Failed to serialize config: {}", e)))?;
-        fs::write(&self.config_file, content).await?;
-
-        Ok(())
+    /// Select an installed build without restarting the current service.
+    pub async fn select(&self, version: &str) -> Result<()> {
+        self.home.update(|settings| {
+            self.binary_path(version)?;
+            settings.default.version = Some(version.to_owned());
+            Ok(())
+        })
     }
 
-    pub async fn get_default(&self) -> Result<String> {
-        if !self.config_file.exists() {
-            return Err(MihomoError::NotFound("No default version set".to_string()));
+    /// Next launch selection, independent of any running version.
+    /// A fresh Home has no selected kernel. Use [`Self::selected_binary`] to
+    /// require a selection backed by an executable.
+    pub async fn selected(&self) -> Result<Option<String>> {
+        let selected = self.home.settings()?.default.version;
+        if let Some(version) = &selected {
+            validate_version_name(version)?;
         }
-
-        let content = fs::read_to_string(&self.config_file).await?;
-        let config: toml::Value = toml::from_str(&content)
-            .map_err(|e| MihomoError::config(format!("Invalid config: {}", e)))?;
-
-        config
-            .get("default")
-            .and_then(|d| d.get("version"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .ok_or_else(|| MihomoError::config("No default version in config"))
+        Ok(selected)
     }
 
-    pub async fn get_binary_path(&self, version: Option<&str>) -> Result<PathBuf> {
-        let version = if let Some(v) = version {
-            validate_version_name(v).map_err(|_| {
-                MihomoError::version_with_code(
-                    ErrorCode::InvalidVersion,
-                    format!("Invalid version '{}'", v),
-                )
-            })?;
-            v.to_string()
-        } else {
-            let default = self.get_default().await?;
-            validate_version_name(&default).map_err(|_| {
-                MihomoError::version_with_code(
-                    ErrorCode::InvalidVersion,
-                    format!("Invalid version '{}'", default),
-                )
-            })?;
-            default
-        };
-
-        let binary_name = if cfg!(windows) {
-            "mihomo.exe"
-        } else {
-            "mihomo"
-        };
-
-        let path = self.install_dir.join(&version).join(binary_name);
-        if !path.exists() {
+    /// Resolve a specific installed build without consulting the next selection.
+    pub fn binary_path(&self, version: &str) -> Result<PathBuf> {
+        validate_version_name(version)?;
+        let path = self.install_dir.join(version).join(BINARY);
+        if !self.installed(version)? {
             return Err(MihomoError::NotFound(format!(
-                "Binary not found for version {}",
-                version
+                "Binary not found for version {version}"
             )));
         }
-
         Ok(path)
     }
 
+    /// Executable for the next launch. Returns [`MihomoError::NoKernelSelected`]
+    /// when the Home has no version selection.
+    pub async fn selected_binary(&self) -> Result<PathBuf> {
+        let version = self
+            .selected()
+            .await?
+            .ok_or(MihomoError::NoKernelSelected)?;
+        self.binary_path(&version)
+    }
+
+    /// Remove a build unless it is selected or still in use by the managed process.
     pub async fn uninstall(&self, version: &str) -> Result<()> {
-        validate_version_name(version).map_err(|_| {
-            MihomoError::version_with_code(
-                ErrorCode::InvalidVersion,
-                format!("Invalid version '{}'", version),
-            )
-        })?;
-        let version_dir = self.install_dir.join(version);
-        if !version_dir.exists() {
+        validate_version_name(version)?;
+        let _lock = self.home.lock()?;
+        let dir = self.install_dir.join(version);
+        if let Some(selected) = self.home.settings()?.default.version {
+            validate_version_name(&selected)?;
+            let active = self.install_dir.join(selected);
+            if same_path(&dir, &active)? || same_path(&dir.join(BINARY), &active.join(BINARY))? {
+                return Err(MihomoError::version(
+                    "Cannot uninstall the selected version",
+                ));
+            }
+        }
+        if !dir.is_dir() {
             return Err(MihomoError::NotFound(format!(
-                "Version {} is not installed",
-                version
+                "Version {version} is not installed"
             )));
         }
-
-        let default_version = match self.get_default().await {
-            Ok(v) => Some(v),
-            Err(MihomoError::NotFound(_)) => None,
-            Err(err) => return Err(err),
-        };
-        if default_version.as_ref() == Some(&version.to_string()) {
-            return Err(MihomoError::version("Cannot uninstall the default version"));
-        }
-
-        fs::remove_dir_all(version_dir).await?;
+        self.home
+            .service()
+            .status()
+            .await?
+            .ensure_unused(&dir.join(BINARY), true)?;
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }

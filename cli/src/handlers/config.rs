@@ -1,8 +1,8 @@
 use crate::{print_info, print_success, print_table, ConfigAction, ConfigKey};
-use mihound::config::{ConfigDirSource, ConfigManager};
+use mihound::{ConfigDirSource, MihomoHome};
 
 pub async fn handle_config(action: ConfigAction) -> anyhow::Result<()> {
-    let cm = ConfigManager::new()?;
+    let cm = MihomoHome::from_env()?.profiles();
 
     match action {
         ConfigAction::List => {
@@ -14,7 +14,7 @@ pub async fn handle_config(action: ConfigAction) -> anyhow::Result<()> {
                     .iter()
                     .map(|p| {
                         vec![
-                            if p.active { "* " } else { "  " }.to_string() + &p.name,
+                            if p.selected { "* " } else { "  " }.to_string() + &p.name,
                             p.path.display().to_string(),
                         ]
                     })
@@ -23,11 +23,10 @@ pub async fn handle_config(action: ConfigAction) -> anyhow::Result<()> {
             }
         }
         ConfigAction::Current => {
-            let profile = cm.get_current().await?;
-            let path = cm.get_current_path().await?;
+            let profile = cm.selected().await?;
             print_table(
                 &["Profile", "Path"],
-                vec![vec![profile, path.display().to_string()]],
+                vec![vec![profile.name, profile.path.display().to_string()]],
             );
         }
         ConfigAction::Path => {
@@ -37,8 +36,8 @@ pub async fn handle_config(action: ConfigAction) -> anyhow::Result<()> {
         ConfigAction::Set { key, value } => match key {
             ConfigKey::ConfigsDir => {
                 let resolved = cm.set_configs_dir(&value).await?;
-                print_success(&format!("Set configs-dir to '{}'", resolved.display()));
-                if cm.get_config_dir_info()?.source == ConfigDirSource::Env {
+                print_success(&format!("Set configs-dir to '{}'", resolved.path.display()));
+                if resolved.source == ConfigDirSource::Env {
                     print_info("MIHOMO_CONFIGS_DIR is set and currently overrides config.toml");
                 }
             }
@@ -48,27 +47,25 @@ pub async fn handle_config(action: ConfigAction) -> anyhow::Result<()> {
                 let resolved = cm.unset_configs_dir().await?;
                 print_success(&format!(
                     "Unset configs-dir, now using '{}'",
-                    resolved.display()
+                    resolved.path.display()
                 ));
-                if cm.get_config_dir_info()?.source == ConfigDirSource::Env {
+                if resolved.source == ConfigDirSource::Env {
                     print_info("MIHOMO_CONFIGS_DIR is set and currently overrides config.toml");
                 }
             }
         },
         ConfigAction::Use { profile } => {
-            cm.set_current(&profile).await?;
-            print_success(&format!("Switched to profile '{}'", profile));
+            cm.select(&profile).await?;
+            print_success(&format!("Selected profile for next start '{}'", profile));
         }
         ConfigAction::Show { profile } => {
             let profile = if let Some(p) = profile {
                 p
             } else {
-                cm.get_current()
-                    .await
-                    .unwrap_or_else(|_| "default".to_string())
+                cm.selected().await?.name
             };
             let content = cm.load(&profile).await?;
-            println!("{}", content);
+            print!("{content}");
         }
         ConfigAction::Delete { profile } => {
             cm.delete_profile(&profile).await?;

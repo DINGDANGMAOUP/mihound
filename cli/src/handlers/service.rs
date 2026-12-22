@@ -1,8 +1,6 @@
 use crate::handlers::telemetry;
 use crate::{print_info, print_success, ServiceAction};
-use mihound::config::ConfigManager;
-use mihound::service::{ServiceManager, ServiceStatus};
-use mihound::version::VersionManager;
+use mihound::{MihomoHome, RunRecord, ServiceStatus};
 
 pub async fn handle_service(action: ServiceAction) -> anyhow::Result<()> {
     match action {
@@ -16,52 +14,45 @@ pub async fn handle_service(action: ServiceAction) -> anyhow::Result<()> {
     }
 }
 
-pub async fn handle_start() -> anyhow::Result<()> {
-    if matches!(
-        ServiceManager::current_status().await?,
-        ServiceStatus::Running(_)
-    ) {
-        anyhow::bail!("Service is already running");
-    }
-    let binary = VersionManager::new()?.get_binary_path(None).await?;
-    let cm = ConfigManager::new()?;
-    cm.ensure_default_config().await?;
-    ServiceManager::new(binary, cm.get_current_path().await?)?
-        .start()
-        .await?;
-    print_success("Service started");
+fn show_running(record: &RunRecord) {
+    print_success(&format!(
+        "PID {} running {} with {}",
+        record.pid,
+        record.binary.display(),
+        record.config.display()
+    ));
+    print_info(&format!(
+        "Controller: {}",
+        record.controller.as_deref().unwrap_or("disabled")
+    ));
+}
 
+pub async fn handle_start() -> anyhow::Result<()> {
+    show_running(&MihomoHome::from_env()?.service().start().await?.record);
     Ok(())
 }
 
 pub async fn handle_stop() -> anyhow::Result<()> {
-    ServiceManager::stop_current().await?;
+    MihomoHome::from_env()?.service().stop().await?;
     print_success("Service stopped");
     Ok(())
 }
 
 pub async fn handle_restart() -> anyhow::Result<()> {
-    let binary = VersionManager::new()?.get_binary_path(None).await?;
-    let cm = ConfigManager::new()?;
-    cm.ensure_default_config().await?;
-    ServiceManager::new(binary, cm.get_current_path().await?)?
-        .restart()
-        .await?;
-    print_success("Service restarted");
+    show_running(&MihomoHome::from_env()?.service().restart().await?.record);
     Ok(())
 }
 
 pub async fn handle_status() -> anyhow::Result<()> {
-    match ServiceManager::current_status().await? {
-        ServiceStatus::Stale(pid) => print_info(&format!(
+    match MihomoHome::from_env()?.service().status().await? {
+        ServiceStatus::Stale { pid } => print_info(&format!(
             "Stale PID {pid}. Run doctor fix --only service.stale_pid"
         )),
-        ServiceStatus::Running(pid) => {
-            print_success(&format!("Service is running (PID: {})", pid));
-        }
-        ServiceStatus::Stopped => {
-            print_info("Service is stopped");
-        }
+        ServiceStatus::Running(record) => show_running(&record),
+        ServiceStatus::Legacy { pid, .. } => print_info(&format!(
+            "Legacy PID {pid} is running. Startup profile unknown"
+        )),
+        ServiceStatus::Stopped => print_info("No managed service recorded"),
     }
     Ok(())
 }

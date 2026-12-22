@@ -1,136 +1,97 @@
-use crate::core::{MihomoError, Result};
+use super::channel::Package;
+use super::manager::BINARY;
+use crate::{MihomoError, Result};
+use reqwest::Client;
+use ring::digest::{Context, SHA256};
+use std::fs::File;
+use std::io::Seek;
 use std::path::Path;
-use tokio::fs;
+use std::time::Duration;
+use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 
-pub struct Downloader {
-    client: reqwest::Client,
-}
-
-impl Downloader {
-    pub fn new() -> Self {
-        Self {
-            client: reqwest::Client::new(),
-        }
+/// Keep the archive out of the final version directory. Both temporary files
+/// and the staged directory are cleaned up if the download is cancelled.
+pub(super) async fn stage(client: &Client, package: &Package, directory: &Path) -> Result<TempDir> {
+    let expected = package
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| {
+            MihomoError::version(format!(
+                "{} has no SHA-256 digest. Choose a release with verified assets",
+                package.build
+            ))
+        })?;
+    let mut response = client
+        .get(&package.url)
+        .timeout(Duration::from_secs(300))
+        .send()
+        .await?
+        .error_for_status()?;
+    crate::core::home::create_private_dir(directory)?;
+    let mut archive = tokio::fs::File::from_std(tempfile::tempfile_in(directory)?);
+    let mut digest = Context::new(&SHA256);
+    while let Some(chunk) = response.chunk().await? {
+        digest.update(&chunk);
+        archive.write_all(&chunk).await?;
+    }
+    archive.flush().await?;
+    let actual: String = digest
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(MihomoError::version(format!(
+            "SHA-256 mismatch for {}",
+            package.build
+        )));
     }
 
-    pub async fn download_version(&self, version: &str, dest: &Path) -> Result<()> {
-        let platform = Self::detect_platform();
-        let os_name = Self::get_os_name();
-        let extension = Self::get_file_extension();
-        let filename = format!("mihomo-{}-{}-{}.{}", os_name, platform, version, extension);
-        let url = format!(
-            "https://github.com/MetaCubeX/mihomo/releases/download/{}/{}",
-            version, filename
-        );
-
-        let resp = self
-            .client
-            .get(&url)
-            .header("User-Agent", "mihound")
-            .send()
-            .await?;
-
-        if !resp.status().is_success() {
-            return Err(MihomoError::version(format!(
-                "Failed to download version {}: HTTP {}",
-                version,
-                resp.status()
-            )));
+    let mut file = archive.into_std().await;
+    let staged = tempfile::Builder::new()
+        .prefix(".install-")
+        .tempdir_in(directory)?;
+    tokio::task::spawn_blocking(move || {
+        file.rewind()?;
+        let mut binary = File::create(staged.path().join(BINARY))?;
+        let size = extract(file, &mut binary)?;
+        if size == 0 {
+            return Err(MihomoError::version("Downloaded kernel is empty"));
         }
-
-        let bytes = resp.bytes().await?;
-
-        #[cfg(windows)]
-        let decompressed = Self::decompress_zip(&bytes)?;
-        #[cfg(unix)]
-        let decompressed = Self::decompress_gz(&bytes)?;
-
-        let mut file = fs::File::create(dest).await?;
-        file.write_all(&decompressed).await?;
-
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mut perms = file.metadata().await?.permissions();
-            perms.set_mode(0o755);
-            fs::set_permissions(dest, perms).await?;
+            binary.set_permissions(std::fs::Permissions::from_mode(0o755))?;
         }
-
-        Ok(())
-    }
-
-    fn get_os_name() -> &'static str {
-        match std::env::consts::OS {
-            "linux" => "linux",
-            "macos" => "darwin",
-            "windows" => "windows",
-            _ => "linux",
-        }
-    }
-
-    fn detect_platform() -> String {
-        let arch = std::env::consts::ARCH;
-        match arch {
-            "x86_64" => "amd64",
-            "aarch64" => "arm64",
-            "arm" => "armv7",
-            _ => "amd64",
-        }
-        .to_string()
-    }
-
-    fn get_file_extension() -> &'static str {
-        match std::env::consts::OS {
-            "windows" => "zip",
-            _ => "gz",
-        }
-    }
-
-    #[cfg(unix)]
-    fn decompress_gz(bytes: &[u8]) -> Result<Vec<u8>> {
-        use flate2::read::GzDecoder;
-        use std::io::Read;
-
-        let mut decoder = GzDecoder::new(bytes);
-        let mut decompressed = Vec::new();
-        decoder
-            .read_to_end(&mut decompressed)
-            .map_err(|e| MihomoError::version(format!("Failed to decompress gz: {}", e)))?;
-        Ok(decompressed)
-    }
-
-    #[cfg(windows)]
-    fn decompress_zip(bytes: &[u8]) -> Result<Vec<u8>> {
-        use std::io::{Cursor, Read};
-        use zip::ZipArchive;
-
-        let reader = Cursor::new(bytes);
-        let mut archive = ZipArchive::new(reader)
-            .map_err(|e| MihomoError::version(format!("Failed to open zip archive: {}", e)))?;
-
-        // mihomo zip archives should contain a single binary file
-        if archive.len() != 1 {
-            return Err(MihomoError::version(format!(
-                "Expected 1 file in zip archive, found {}",
-                archive.len()
-            )));
-        }
-
-        let mut file = archive
-            .by_index(0)
-            .map_err(|e| MihomoError::version(format!("Failed to read zip entry: {}", e)))?;
-
-        let mut decompressed = Vec::new();
-        file.read_to_end(&mut decompressed)
-            .map_err(|e| MihomoError::version(format!("Failed to decompress zip: {}", e)))?;
-
-        Ok(decompressed)
-    }
+        Ok(staged)
+    })
+    .await
+    .map_err(|e| MihomoError::version(format!("Kernel extraction failed: {e}")))?
 }
 
-impl Default for Downloader {
-    fn default() -> Self {
-        Self::new()
+#[cfg(unix)]
+fn extract(archive: File, binary: &mut File) -> Result<u64> {
+    let mut decoder = flate2::read::GzDecoder::new(archive);
+    Ok(std::io::copy(&mut decoder, binary)?)
+}
+
+#[cfg(windows)]
+fn extract(archive: File, binary: &mut File) -> Result<u64> {
+    let mut zip = zip::ZipArchive::new(archive).map_err(|e| MihomoError::version(e.to_string()))?;
+    if zip.len() != 1 {
+        return Err(MihomoError::version(
+            "Expected a single executable in the kernel archive",
+        ));
     }
+    let mut entry = zip
+        .by_index(0)
+        .map_err(|e| MihomoError::version(e.to_string()))?;
+    if !entry.is_file() || !entry.name().is_ok_and(|name| name.ends_with(".exe")) {
+        return Err(MihomoError::version("No kernel executable in the archive"));
+    }
+    Ok(std::io::copy(&mut entry, binary)?)
 }

@@ -1,5 +1,5 @@
 use crate::{print_info, print_success, print_table, VersionAction};
-use mihound::version::{Channel, VersionManager};
+use mihound::{Channel, MihomoHome};
 
 pub async fn handle_version(action: VersionAction) -> anyhow::Result<()> {
     match action {
@@ -13,18 +13,17 @@ pub async fn handle_version(action: VersionAction) -> anyhow::Result<()> {
 }
 
 pub async fn handle_install(version: Option<String>) -> anyhow::Result<()> {
-    let vm = VersionManager::new()?;
+    let vm = MihomoHome::from_env()?.versions();
     let version = if let Some(v) = version {
         if let Ok(channel) = v.parse::<Channel>() {
-            print_info(&format!("Installing {} channel...", channel.as_str()));
+            eprintln!("Installing {} channel...", channel.as_str());
             vm.install_channel(channel).await?
         } else {
-            print_info(&format!("Installing version {}...", v));
-            vm.install(&v).await?;
-            v
+            eprintln!("Installing version {}...", v);
+            vm.install(&v).await?
         }
     } else {
-        print_info("Installing stable channel...");
+        eprintln!("Installing stable channel...");
         vm.install_channel(Channel::Stable).await?
     };
     print_success(&format!("Installed version {}", version));
@@ -32,23 +31,22 @@ pub async fn handle_install(version: Option<String>) -> anyhow::Result<()> {
 }
 
 pub async fn handle_update() -> anyhow::Result<()> {
-    let vm = VersionManager::new()?;
-    print_info("Updating to latest stable version...");
-    let version = vm.install_channel(Channel::Stable).await?;
-    vm.set_default(&version).await?;
-    print_success(&format!("Updated to version {}", version));
+    let vm = MihomoHome::from_env()?.versions();
+    eprintln!("Updating to latest stable version...");
+    let version = vm.update().await?;
+    print_success(&format!("Selected version {} for the next start", version));
     Ok(())
 }
 
 pub async fn handle_default(version: String) -> anyhow::Result<()> {
-    let vm = VersionManager::new()?;
-    vm.set_default(&version).await?;
+    let vm = MihomoHome::from_env()?.versions();
+    vm.select(&version).await?;
     print_success(&format!("Set default version to {}", version));
     Ok(())
 }
 
 pub async fn handle_list() -> anyhow::Result<()> {
-    let vm = VersionManager::new()?;
+    let vm = MihomoHome::from_env()?.versions();
     let versions = vm.list_installed().await?;
     if versions.is_empty() {
         print_info("No versions installed");
@@ -57,7 +55,7 @@ pub async fn handle_list() -> anyhow::Result<()> {
             .iter()
             .map(|v| {
                 vec![
-                    if v.is_default { "* " } else { "  " }.to_string() + &v.version,
+                    if v.selected { "* " } else { "  " }.to_string() + &v.version,
                     v.path.display().to_string(),
                 ]
             })
@@ -68,7 +66,7 @@ pub async fn handle_list() -> anyhow::Result<()> {
 }
 
 pub async fn handle_list_remote(limit: usize) -> anyhow::Result<()> {
-    print_info(&format!("Fetching {} latest releases...", limit));
+    eprintln!("Fetching {} latest releases...", limit);
     let releases = mihound::version::fetch_releases(limit).await?;
     if releases.is_empty() {
         print_info("No releases found");
@@ -78,7 +76,7 @@ pub async fn handle_list_remote(limit: usize) -> anyhow::Result<()> {
             .map(|r| {
                 vec![
                     r.version.clone(),
-                    r.name.clone(),
+                    r.name.clone().unwrap_or_default(),
                     if r.prerelease { "Yes" } else { "No" }.to_string(),
                     super::truncate_for_display(&r.published_at, 10),
                 ]
@@ -90,7 +88,7 @@ pub async fn handle_list_remote(limit: usize) -> anyhow::Result<()> {
 }
 
 pub async fn handle_uninstall(version: String) -> anyhow::Result<()> {
-    let vm = VersionManager::new()?;
+    let vm = MihomoHome::from_env()?.versions();
     vm.uninstall(&version).await?;
     print_success(&format!("Uninstalled version {}", version));
     Ok(())

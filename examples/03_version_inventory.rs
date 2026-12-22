@@ -1,16 +1,16 @@
-use mihound::{Result, VersionManager};
+use mihound::{MihomoHome, Result};
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    let vm = VersionManager::with_home(temp.path().to_path_buf())?;
+    let vm = MihomoHome::at(temp.path())?.versions();
 
     let versions = vm.list_installed().await?;
     println!("installed versions: {}", versions.len());
 
-    match vm.get_default().await {
-        Ok(v) => println!("default version: {v}"),
-        Err(e) => println!("default not set: {e}"),
+    match vm.selected().await? {
+        Some(v) => println!("next version: {v}"),
+        None => println!("No kernel selected"),
     }
 
     Ok(())

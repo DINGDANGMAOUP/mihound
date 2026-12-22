@@ -1,12 +1,9 @@
 use crate::{print_info, print_success, print_table, ProxyAction};
 use anyhow::Context;
-use mihound::config::ConfigManager;
-use mihound::core::MihomoClient;
+use mihound::MihomoHome;
 
 pub async fn handle_proxy(action: ProxyAction) -> anyhow::Result<()> {
-    let cm = ConfigManager::new()?;
-    let url = cm.get_external_controller().await?;
-    let client = MihomoClient::new(&url, None)?;
+    let client = MihomoHome::from_env()?.client().await?;
 
     match action {
         ProxyAction::List => {

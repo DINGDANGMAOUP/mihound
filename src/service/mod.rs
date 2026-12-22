@@ -1,4 +1,10 @@
-pub mod manager;
-pub mod process;
+//! Lifecycle and runtime identity for a managed kernel. Requires the `local` feature.
 
-pub use manager::{ServiceManager, ServiceStatus};
+mod launch;
+mod manager;
+mod process;
+mod record;
+
+pub use launch::{KernelLaunch, RunningKernel};
+pub use manager::{ManagedClient, ServiceManager};
+pub use record::{RunRecord, ServiceStatus};

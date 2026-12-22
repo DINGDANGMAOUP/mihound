@@ -1,19 +1,19 @@
-pub mod client;
-pub mod error;
+//! Controller transport, common response types and SDK errors.
+
+mod client;
+pub(crate) mod error;
 #[cfg(feature = "local")]
-pub mod home;
+pub(crate) mod home;
 #[cfg(feature = "local")]
-pub mod port;
-pub mod types;
+mod port;
+pub(crate) mod types;
 #[cfg(feature = "local")]
-pub mod validate;
+mod validate;
 
 pub use client::{ClientOptions, MihomoClient, Subscription};
 pub use error::{Diagnostic, ErrorCode, ErrorDetail, MihomoError, Operation, Result};
 #[cfg(feature = "local")]
-pub use home::get_home_dir;
-#[cfg(feature = "local")]
-pub use port::{find_available_port, is_port_available, parse_port_from_addr};
+pub(crate) use port::find_available_port;
 pub use types::*;
 #[cfg(feature = "local")]
-pub use validate::{validate_profile_name, validate_version_name};
+pub use validate::{validate_local_path, validate_profile_name, validate_version_name};

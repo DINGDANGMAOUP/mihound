@@ -6,7 +6,8 @@ use mihound::doctor::{
 pub async fn handle_doctor(action: DoctorAction) -> anyhow::Result<i32> {
     match action {
         DoctorAction::Run { only, json } => {
-            let report = run_doctor(DoctorRunOptions { only }).await?;
+            let report =
+                run_doctor(&mihound::MihomoHome::from_env()?, DoctorRunOptions { only }).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
@@ -39,7 +40,8 @@ pub async fn handle_doctor(action: DoctorAction) -> anyhow::Result<i32> {
             print_table(&["ID", "Category", "Fixable", "Default", "Summary"], rows);
         }
         DoctorAction::Fix { only, json } => {
-            let report = fix_doctor(DoctorRunOptions { only }).await?;
+            let report =
+                fix_doctor(&mihound::MihomoHome::from_env()?, DoctorRunOptions { only }).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else if report.fixes.is_empty() {

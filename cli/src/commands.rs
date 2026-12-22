@@ -43,13 +43,16 @@ pub enum Commands {
     #[command(about = "Install mihomo kernel version", hide = true)]
     Install {
         #[arg(
-            help = "Version to install (e.g., v1.18.0) or channel (stable/beta/nightly)",
+            help = "Exact release tag (e.g. v1.19.35) or channel (stable/alpha/nightly/beta)",
             value_parser = parse_install_target
         )]
         version: Option<String>,
     },
 
-    #[command(about = "Update to latest version", hide = true)]
+    #[command(
+        about = "Install and select the latest stable kernel without restarting",
+        hide = true
+    )]
     Update,
 
     #[command(about = "Set default version", hide = true)]
@@ -137,13 +140,13 @@ pub enum VersionAction {
     #[command(about = "Install mihomo kernel version")]
     Install {
         #[arg(
-            help = "Version to install (e.g., v1.18.0) or channel (stable/beta/nightly)",
+            help = "Exact release tag (e.g. v1.19.35) or channel (stable/alpha/nightly/beta)",
             value_parser = parse_install_target
         )]
         version: Option<String>,
     },
 
-    #[command(about = "Update to latest version")]
+    #[command(about = "Install and select the latest stable kernel without restarting")]
     Update,
 
     #[command(about = "Set default version")]
@@ -254,9 +257,10 @@ pub enum DoctorAction {
     Run {
         #[arg(
             long,
+            value_delimiter = ',',
             help = "Comma-separated check ids or categories to run (e.g. config.current_profile,config)"
         )]
-        only: Option<String>,
+        only: Option<Vec<String>>,
         #[arg(long, help = "Render the report as JSON")]
         json: bool,
     },
@@ -265,9 +269,10 @@ pub enum DoctorAction {
     Fix {
         #[arg(
             long,
+            value_delimiter = ',',
             help = "Comma-separated check ids or categories to fix (e.g. config.current_yaml,config)"
         )]
-        only: Option<String>,
+        only: Option<Vec<String>>,
         #[arg(long, help = "Render the fix report as JSON")]
         json: bool,
     },

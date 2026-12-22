@@ -1,34 +1,36 @@
-//! First installation in an empty MIHOMO_HOME, with MIHOMO_CONFIGS_DIR unset.
-//! Downloads a kernel and starts a real service with the generated local profile.
-use mihound::{
-    start_service, stop_service, Channel, ConfigManager, MihomoClient, Result, VersionManager,
-};
+//! Download and run a kernel in a new, persistent directory supplied by the caller.
+//! Keep the directory on failure so a running service can still be stopped.
+use mihound::{MihomoClient, MihomoHome, Result};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let versions = VersionManager::new()?;
-    let version = versions.install_channel(Channel::Stable).await?;
-    versions.set_default(&version).await?;
-    println!("default version: {version}");
+    let dir = std::env::args_os()
+        .nth(1)
+        .ok_or_else(|| mihound::MihomoError::config("Pass a new directory for the example Home"))?;
+    std::fs::create_dir(&dir)?;
+    let home = MihomoHome::at(dir)?;
+    println!("MIHOMO_HOME={}", home.path().display());
+    home.versions().update().await?;
 
-    let cm = ConfigManager::new()?;
-    cm.ensure_default_config().await?;
-    let config_path = cm.get_current_path().await?;
-    let controller = cm.get_external_controller().await?;
-    let client = MihomoClient::new(&controller, None)?;
-
-    start_service(&config_path).await?;
-    let result = print_runtime_data(client).await;
-    stop_service(&config_path).await?;
+    let service = home.service();
+    let child = service.start().await?;
+    let result = match &child.client {
+        Some(client) => print_runtime_data(client).await,
+        None => Ok(()),
+    };
+    service.stop_if_current(&child.record).await?;
+    println!("kernel exited with {}", child.wait().await?);
     result
 }
 
-async fn print_runtime_data(client: MihomoClient) -> Result<()> {
-    let groups = client.get_proxies().await?;
-    let snapshot = client.get_connections().await?;
-
-    println!("proxy groups: {}", groups.groups().count());
-    println!("connections: {}", snapshot.connections.len());
-
+async fn print_runtime_data(client: &MihomoClient) -> Result<()> {
+    println!(
+        "proxy groups: {}",
+        client.get_proxies().await?.groups().count()
+    );
+    println!(
+        "connections: {}",
+        client.get_connections().await?.connections.len()
+    );
     Ok(())
 }

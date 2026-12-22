@@ -1,16 +1,12 @@
 use crate::{print_info, print_success, print_table, ConnectionAction};
 use anyhow::{bail, ensure};
 use futures_util::StreamExt;
-use mihound::{
-    CloseOutcome, ConfigManager, Connection, ConnectionFilter, ConnectionSnapshot, MihomoClient,
-};
+use mihound::{CloseOutcome, Connection, ConnectionFilter, ConnectionSnapshot, MihomoHome};
 use std::cmp::Reverse;
 use std::io::{self, IsTerminal, Write};
 
 pub async fn handle_connection(action: ConnectionAction) -> anyhow::Result<()> {
-    let cm = ConfigManager::new()?;
-    let url = cm.get_external_controller().await?;
-    let client = MihomoClient::new(&url, None)?;
+    let client = MihomoHome::from_env()?.client().await?;
 
     match action {
         ConnectionAction::List {

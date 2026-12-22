@@ -1,12 +1,9 @@
 use crate::print_info;
 use futures_util::StreamExt;
-use mihound::config::ConfigManager;
-use mihound::core::MihomoClient;
+use mihound::MihomoHome;
 
 pub async fn handle_logs(level: Option<String>) -> anyhow::Result<()> {
-    let cm = ConfigManager::new()?;
-    let url = cm.get_external_controller().await?;
-    let client = MihomoClient::new(&url, None)?;
+    let client = MihomoHome::from_env()?.client().await?;
     print_info("Streaming logs... (Press Ctrl+C to stop)");
 
     let mut rx = client
@@ -21,9 +18,7 @@ pub async fn handle_logs(level: Option<String>) -> anyhow::Result<()> {
 }
 
 pub async fn handle_traffic() -> anyhow::Result<()> {
-    let cm = ConfigManager::new()?;
-    let url = cm.get_external_controller().await?;
-    let client = MihomoClient::new(&url, None)?;
+    let client = MihomoHome::from_env()?.client().await?;
     print_info("Streaming traffic... (Press Ctrl+C to stop)");
 
     let mut rx = client.stream_traffic().await?;
@@ -40,9 +35,7 @@ pub async fn handle_traffic() -> anyhow::Result<()> {
 }
 
 pub async fn handle_memory() -> anyhow::Result<()> {
-    let cm = ConfigManager::new()?;
-    let url = cm.get_external_controller().await?;
-    let client = MihomoClient::new(&url, None)?;
+    let client = MihomoHome::from_env()?.client().await?;
 
     let memory = client.get_memory().await?;
     println!("Memory Usage:");

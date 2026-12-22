@@ -1,43 +1,50 @@
+//! Local paths, profile names and kernel version identifiers.
 use super::{ErrorCode, MihomoError, Result};
-use std::path::{Component, Path};
+use std::path::Path;
 
-fn validate_simple_name(name: &str, kind: &str, allow_plus: bool, code: ErrorCode) -> Result<()> {
-    if name.is_empty() {
-        return Err(MihomoError::config_with_code(
-            code,
-            format!("{kind} cannot be empty"),
-        ));
-    }
-
-    let path = Path::new(name);
-    if path.is_absolute()
-        || name.contains('/')
-        || name.contains('\\')
-        || !matches!(path.components().next(), Some(Component::Normal(_)))
-        || path.components().count() != 1
+/// Reject HTTP(S) links in local path fields without echoing a subscription token.
+/// This does not check whether the file or directory exists.
+pub fn validate_local_path(path: &Path) -> Result<()> {
+    let prefix = path.to_str().and_then(|s| s.trim_start().split_once("://"));
+    if prefix
+        .is_some_and(|(s, _)| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"))
     {
-        return Err(MihomoError::config_with_code(
-            code,
-            format!("Invalid {kind} '{name}'"),
+        return Err(MihomoError::config(
+            "Expected a local path. Download the subscription YAML before importing it",
         ));
     }
-
-    if !name.chars().all(|c| {
-        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') || (allow_plus && c == '+')
-    }) {
-        return Err(MihomoError::config_with_code(
-            code,
-            format!("Invalid {kind} '{name}'"),
-        ));
-    }
-
     Ok(())
 }
 
+/// Check that a profile name is a single path component, including legacy names.
+/// New profiles use names without a YAML extension.
 pub fn validate_profile_name(name: &str) -> Result<()> {
-    validate_simple_name(name, "profile name", false, ErrorCode::InvalidProfileName)
+    // A local profile is one portable filename, not an upstream release tag.
+    if !matches!(name, "" | "." | "..")
+        && name.trim() == name
+        && !name.chars().any(|c| {
+            c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+    {
+        return Ok(());
+    }
+    Err(MihomoError::config_with_code(
+        ErrorCode::InvalidProfileName,
+        "Expected a profile name such as 'work', without a path or URL",
+    ))
 }
 
+/// Validate a build directory name, including an optional SemVer build suffix.
 pub fn validate_version_name(name: &str) -> Result<()> {
-    validate_simple_name(name, "version", true, ErrorCode::InvalidVersion)
+    if !matches!(name, "" | "." | "..")
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-' | b'+'))
+    {
+        return Ok(());
+    }
+    Err(MihomoError::version_with_code(
+        ErrorCode::InvalidVersion,
+        "Expected a kernel version such as v1.19.35, without a path or URL",
+    ))
 }
