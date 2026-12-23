@@ -42,7 +42,7 @@ cargo run --locked -p mihound --features local --example 01_bootstrap
 | [14_reconnect](14_reconnect.rs) | 连接 CLI 托管的进程，回车重新连接，输入 `q` 退出 | 与 CLI 共用 `MIHOMO_HOME` |
 | [15_profile_editor](15_profile_editor.rs) | 启动内核，检查、保存并重载配置 | `NEW_HOME BINARY` |
 
-例如，准备可信的内核文件和使用空闲端口的配置，在专用目录中运行自带内核示例。
+`08_complete_workflow` 需要访问 GitHub 下载内核。遇到 `RateLimited` 时可按提示等待，或[手动下载并校验内核](../README_CN.md#手动安装内核)，用 `11_bundled_kernel` 直接运行。准备使用空闲端口的配置，在专用目录中执行以下命令。
 
 ```sh
 cargo run --locked -p mihound --features local --example 11_bundled_kernel -- ./app-data ./mihomo ./work.yaml

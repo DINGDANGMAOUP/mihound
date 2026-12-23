@@ -169,7 +169,18 @@ CLI 查询实时数据时，优先使用 `--controller`，其次是 `MIHOMO_CONT
 - `mihound version update` 下载最新稳定版 **mihomo 内核**，供下次启动使用。如果 GitHub 限流，可用 `mihound version list` 查看已安装的版本，再用 `mihound version use VERSION` 选用其中一个，或按提示等待后重试。
 - 在空数据目录首次启动时，MiHound 会创建基础配置，HTTP 端口为 `7890`，SOCKS 端口为 `7891`。用 `service status` 查看本地进程和控制器地址，用 `service info` 查询实际运行参数。
 
-**离线安装。** 用 `mihound config path --json` 确认 `home` 目录。将已校验、解压的 [mihomo 内核](https://github.com/MetaCubeX/mihomo/releases) 放到 `<home>/versions/<版本标签>/mihomo`，Windows 下文件名为 `mihomo.exe`。macOS 和 Linux 下需赋予执行权限。以 `v1.19.35` 为例，执行 `mihound version use v1.19.35` 选用该版本，再执行 `mihound service start`。
+### 手动安装内核
+
+首次下载遇到 GitHub 限流时，可以在 [mihomo 发布页](https://github.com/MetaCubeX/mihomo/releases)选择适合自己平台的文件。MiHound 下载内核时使用匿名请求。如果已登录 GitHub CLI，也可直接用 `gh` 下载。以 Apple 芯片的 Mac 为例，在空目录中执行以下命令。
+
+```sh
+gh release download v1.19.35 --repo MetaCubeX/mihomo --pattern mihomo-darwin-arm64-v1.19.35.gz
+shasum -a 256 mihomo-darwin-arm64-v1.19.35.gz
+```
+
+1. 对照 [v1.19.35 发布页](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35)中同名文件的 SHA-256，确认一致后再解压。
+2. 用 `mihound config path --json` 确认 `home` 目录。将可执行文件放到 `<home>/versions/v1.19.35/mihomo`，Windows 下文件名为 `mihomo.exe`。macOS 和 Linux 下用 `chmod +x` 赋予执行权限。
+3. 运行 `mihound version use v1.19.35` 选用内核，再执行 `mihound service start`。使用其他版本时，路径和命令里的版本标签要一起替换。
 
 ### 导入 mihomo 配置
 

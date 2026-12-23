@@ -169,7 +169,18 @@ The CLI checks `--controller` first, then `MIHOMO_CONTROLLER`, then the local se
 - `mihound version update` downloads and selects the latest stable **mihomo core** for the next start. If GitHub rate-limits downloads, wait for the retry time or run `mihound version list` and `mihound version use VERSION` to select an installed core.
 - On first start in an empty data directory, MiHound creates a basic profile with HTTP on `7890` and SOCKS on `7891`. `service status` shows the local PID and controller address. `service info` reads live settings.
 
-**Offline setup.** Run `mihound config path --json` and locate `home`. Put a verified, unpacked [mihomo binary](https://github.com/MetaCubeX/mihomo/releases) at `<home>/versions/<tag>/mihomo` (`mihomo.exe` on Windows). On macOS and Linux, make it executable. For example, for `v1.19.35` run `mihound version use v1.19.35`, then `mihound service start`.
+### Install a core manually
+
+If the first download hits GitHub's rate limit, choose a binary for your platform from the [mihomo releases](https://github.com/MetaCubeX/mihomo/releases). MiHound makes anonymous requests. You can download the file with a signed-in GitHub CLI instead. For example, on an Apple silicon Mac, run these commands in an empty directory.
+
+```sh
+gh release download v1.19.35 --repo MetaCubeX/mihomo --pattern mihomo-darwin-arm64-v1.19.35.gz
+shasum -a 256 mihomo-darwin-arm64-v1.19.35.gz
+```
+
+1. Compare the SHA-256 with the digest for that file on the [v1.19.35 release page](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35) before unpacking it.
+2. Run `mihound config path --json` and locate `home`. Put the verified executable at `<home>/versions/v1.19.35/mihomo` (`mihomo.exe` on Windows). On macOS and Linux, make it executable with `chmod +x`.
+3. Run `mihound version use v1.19.35`, then `mihound service start`. When using another version, use the same tag in the path and the command.
 
 ### Import a mihomo profile
 
