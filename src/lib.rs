@@ -1,8 +1,15 @@
-//! MiHound is a Rust SDK for controlling a mihomo service or launching a local kernel.
+//! MiHound is a Rust SDK for the mihomo (Clash.Meta) controller API and local proxy management.
 //!
-//! Import types from the crate root, e.g. `use mihound::{MihomoClient, Result};`.
-//! The published documentation includes the optional `local` feature. Enable it
-//! for the `config`, `service` and `version` modules and local diagnostics.
+//! In a Tokio application, run `cargo add mihound` for controller access or
+//! `cargo add mihound --features local` to also manage profiles and processes.
+//! Import types from the crate root with `use mihound::{MihomoClient, Result};`.
+//! The docs.rs build includes `local`. The default build omits the `config`,
+//! `service` and `version` modules and local diagnostics.
+//!
+//! [Rust quick start](https://github.com/DINGDANGMAOUP/mihound#rust-sdk) ·
+//! [Desktop examples](https://github.com/DINGDANGMAOUP/mihound/tree/main/examples) ·
+//! [Migrate from mihomo-rs](https://github.com/DINGDANGMAOUP/mihound/issues/205) ·
+//! [Install the separate CLI](https://github.com/DINGDANGMAOUP/mihound#install-the-cli)
 //!
 //! # Choose an integration
 //!
