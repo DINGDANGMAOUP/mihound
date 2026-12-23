@@ -1,16 +1,102 @@
 # MiHound · 管理 mihomo 的 Rust SDK 和命令行工具
 
-[English](README.md) · 简体中文
+[English](https://github.com/DINGDANGMAOUP/mihound/blob/main/README.md) · 简体中文
 
-MiHound **2.3.0**（原 **mihomo-rs**）用于管理和控制 [mihomo（Clash.Meta）](https://wiki.metacubex.one/) 代理服务。用 **CLI** 在终端启动本地内核、切换节点或排查连接。用 **Rust SDK** 开发桌面 GUI，把节点选择、实时流量和连接管理集成到应用中。
+**MiHound**（原 **mihomo-rs**）用于管理和控制 [mihomo（Clash.Meta）](https://wiki.metacubex.one/) 代理服务。用 **Rust SDK** 开发桌面 GUI，把节点选择、实时流量和连接管理集成到应用中。用 **CLI** 在终端切换节点、测量延迟和排查连接。
 
-[![CLI release](https://img.shields.io/github/v/release/DINGDANGMAOUP/mihound?label=CLI)](https://github.com/DINGDANGMAOUP/mihound/releases/latest)
 [![Rust SDK on crates.io](https://img.shields.io/crates/v/mihound.svg?label=Rust%20SDK)](https://crates.io/crates/mihound)
 [![API docs](https://docs.rs/mihound/badge.svg)](https://docs.rs/mihound/)
+[![CLI release](https://img.shields.io/github/v/release/DINGDANGMAOUP/mihound?label=CLI)](https://github.com/DINGDANGMAOUP/mihound/releases/latest)
 [![CI](https://github.com/DINGDANGMAOUP/mihound/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DINGDANGMAOUP/mihound/actions/workflows/ci.yml)
-[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/DINGDANGMAOUP/mihound/blob/main/LICENSE)
 
-[安装 CLI](#安装-cli) · [管理 mihomo](#管理-mihomo) · [Rust SDK](#rust-sdk) · [从 mihomo-rs 迁移](#从-mihomo-rs-迁移)
+[Rust SDK](#rust-sdk) · [安装 CLI](#安装-cli) · [管理 mihomo](#管理-mihomo) · [从 mihomo-rs 迁移](#从-mihomo-rs-迁移)
+
+SDK 和 CLI 独立发布。本文介绍 [crates.io 上的 Rust SDK 2.3.1](https://crates.io/crates/mihound/2.3.1) 和 [Homebrew 上的 CLI 2.3.0](https://github.com/DINGDANGMAOUP/homebrew-mihound)。
+
+## Rust SDK
+
+### 连接 mihomo 控制器
+
+SDK 默认通过 HTTP 和 WebSocket 连接正在运行的 mihomo，无需安装 MiHound CLI。如果本地开发还没有可用的内核，可以先[用 CLI 启动一个](#启动本地内核)。
+
+在 Rust 二进制项目的 `Cargo.toml` 中添加以下依赖。
+
+```toml
+[dependencies]
+mihound = "2.3.1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+将下面的代码放入 `src/main.rs`，并发查询内核版本和策略组。每行会显示一个策略组及其当前选择。
+
+```rust
+use mihound::{MihomoClient, Result};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let client = MihomoClient::from_env()?;
+    let (version, proxies) = tokio::try_join!(client.get_version(), client.get_proxies())?;
+
+    println!("mihomo {}", version.version);
+    for group in proxies.groups() {
+        println!("{} -> {}", group.name, group.now.unwrap_or("-"));
+    }
+    Ok(())
+}
+```
+
+将 `MIHOMO_CONTROLLER` 设为配置中 `external-controller` 指定的控制器地址。示例使用 `9090` 端口，请按实际配置替换。如果控制器需要认证，通过密钥管理工具设置 `MIHOMO_SECRET`。
+
+```sh
+MIHOMO_CONTROLLER=http://127.0.0.1:9090 cargo run
+```
+
+多个界面可以复用同一个客户端。应用已持有连接信息时，可直接调用 [`MihomoClient::new(endpoint, secret)`](https://docs.rs/mihound/2.3.1/mihound/core/struct.MihomoClient.html#method.new)，支持 HTTP(S) 地址、Unix 套接字和 Windows 命名管道。
+
+### 在桌面 GUI 中管理本地内核
+
+启用 `local` 后，可以管理 YAML 配置、内核版本和本地进程。保留 Tokio 依赖，将 `Cargo.toml` 中的 `mihound` 依赖替换为下面这一行。
+
+```toml
+mihound = { version = "2.3.1", features = ["local"] }
+```
+
+**连接 CLI 已启动的服务。** 把第一个示例中的 `MihomoClient::from_env()?` 换成 [`mihound::MihomoHome::from_env()?.client().await?`](https://docs.rs/mihound/2.3.1/mihound/struct.MihomoHome.html#method.client)。即使已选好下次启动的配置，SDK 仍会连接当前进程的控制器。
+
+**启动应用自带的内核。** 在工作目录准备可信的 `mihomo` 可执行文件和 `work.yaml`，确保配置中的端口空闲。Windows 下将路径改为 `./mihomo.exe`。以下示例会校验配置、启动内核，并在退出时停止这个进程。
+
+```rust
+use mihound::{KernelLaunch, MihomoHome, Result};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let home = MihomoHome::at("./app-data")?;
+    let launch = KernelLaunch::new("./mihomo", "./work.yaml");
+    launch.check().await?;
+
+    let service = home.service();
+    let run = service.start_with(&launch).await?;
+    println!("mihomo PID {}", run.record.pid);
+
+    service.stop_if_current(&run.record).await?;
+    run.wait().await?;
+    Ok(())
+}
+```
+
+在 GUI 中，将 `run` 保存在应用状态里。如果配置启用了控制器，可通过 `run.client` 操作运行中的服务。退出时调用 `stop_if_current`，避免误停其他窗口后来启动的进程。
+
+### 桌面应用 Rust 示例
+
+| 桌面应用场景 | 可运行的 Rust 示例 |
+| --- | --- |
+| 更新流量、内存和连接数 | [实时仪表盘](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/12_desktop_dashboard.rs) |
+| 显示测速进度、确认节点切换结果 | [延迟测速](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/10_delay_progress.rs) · [切换节点](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/13_select_proxy.rs) |
+| 查看规则和活跃连接 | [路由规则](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/09_routing.rs) · [筛选连接](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/06_connection_queries.rs) |
+| 管理应用自己的文件与进程（`local`） | [配置编辑器](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/15_profile_editor.rs) · [自带内核](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/11_bundled_kernel.rs) |
+
+设置 `MIHOMO_CONTROLLER` 后，在本仓库根目录执行 `cargo run --locked -p mihound --example 12_desktop_dashboard`，即可看到三次数据刷新。完整的方法和功能见 [SDK 2.3.1 API 文档](https://docs.rs/mihound/2.3.1/mihound/)。
 
 ## 安装 CLI
 
@@ -21,7 +107,7 @@ brew install dingdangmaoup/mihound/mihound
 mihound --version
 ```
 
-通过 [Homebrew Tap](https://github.com/DINGDANGMAOUP/homebrew-mihound) 安装后，本版应输出 `mihound 2.3.0`。升级 CLI 时，依次执行 `brew update` 和 `brew upgrade dingdangmaoup/mihound/mihound`。Rust SDK 通过 [crates.io 的 `mihound` 包](https://crates.io/crates/mihound/2.3.0) 独立发布。
+升级 CLI 时，依次执行 `brew update` 和 `brew upgrade dingdangmaoup/mihound/mihound`。单独升级 mihomo 内核用 `mihound version update`。
 
 ### 下载预编译程序
 
@@ -87,7 +173,7 @@ mihound config import work ./work.yaml &&
 
 ### 切换节点与排查连接
 
-把 `Route` 换成 `proxy groups` 列出的可手动选择的策略组，把 `Tokyo` 换成组内的节点名。测速结果是以毫秒计的延迟，探测请求会绕过入站路由规则。
+先用 `proxy groups` 找到可手动选择的策略组，用实际组名替换 `Route`，再用组内的节点名替换 `Tokyo`。测速结果以毫秒为单位，探测请求会绕过入站路由规则。
 
 ```sh
 mihound proxy groups
@@ -107,85 +193,14 @@ mihound service traffic --count 3 --json
 
 要断开单条连接，把它的 ID 填入 `mihound connection close --id ID`。流量命令每次采样输出一行 JSON。用 `mihound --help` 查看命令，遇到问题用 `mihound doctor run` 诊断，停止本地托管的内核用 `mihound service stop`。
 
-## Rust SDK
-
-### 查询运行中的控制器
-
-在新的 Rust 二进制项目中，将 `Cargo.toml` 的 `[dependencies]` 部分改为以下内容。SDK 默认支持 HTTP 和 WebSocket API。
-
-```toml
-[dependencies]
-mihound = "2.3.0"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-```
-
-将下面的代码放入 `src/main.rs`，并发查询内核版本和各策略组当前选中的节点。
-
-```rust
-use mihound::{MihomoClient, Result};
-
-#[tokio::main]
-async fn main() -> Result<()> {
-    let client = MihomoClient::from_env()?;
-    let (version, proxies) = tokio::try_join!(client.get_version(), client.get_proxies())?;
-
-    println!("mihomo {}", version.version);
-    for group in proxies.groups() {
-        println!("{} -> {}", group.name, group.now.unwrap_or("-"));
-    }
-    Ok(())
-}
-```
-
-```sh
-MIHOMO_CONTROLLER=http://127.0.0.1:9090 cargo run
-```
-
-`MihomoClient::from_env()` 要求设置 `MIHOMO_CONTROLLER`，并读取可选的 `MIHOMO_SECRET`。多个界面可以复用同一个客户端。应用也可以直接调用 [`MihomoClient::new(endpoint, secret)`](https://docs.rs/mihound/2.3.0/mihound/core/struct.MihomoClient.html#method.new)，支持 HTTP(S) 地址、Unix 套接字和 Windows 命名管道。
-
-### 在桌面应用中管理本地内核
-
-保留 Tokio 依赖，将 `mihound` 依赖替换为下面这一行，即可管理本地配置、内核版本和进程。
-
-```toml
-mihound = { version = "2.3.0", features = ["local"] }
-```
-
-如果要连接 MiHound CLI 已启动的服务，把第一个示例中的 `MihomoClient::from_env()?` 换成 [`mihound::MihomoHome::from_env()?.client().await?`](https://docs.rs/mihound/2.3.0/mihound/struct.MihomoHome.html#method.client)。
-
-如果应用自带内核，在工作目录准备可信的 `mihomo` 可执行文件和 `work.yaml`，选用空闲端口并给应用分配独立的数据目录。以下示例会启动再停止该内核，全程无需下载内核。
-
-```rust
-use mihound::{KernelLaunch, MihomoHome, Result};
-
-#[tokio::main]
-async fn main() -> Result<()> {
-    let home = MihomoHome::at("./app-data")?;
-    let launch = KernelLaunch::new("./mihomo", "./work.yaml");
-    launch.check().await?;
-
-    let service = home.service();
-    let run = service.start_with(&launch).await?;
-    println!("mihomo PID {}", run.record.pid);
-
-    service.stop_if_current(&run.record).await?;
-    run.wait().await?;
-    Ok(())
-}
-```
-
-在 GUI 中，把 `run` 保存在应用状态里。如果配置开启了控制器，可通过 `run.client` 调用 API。应用退出时调用 `stop_if_current`，避免误停其他窗口后来启动的进程。
-
-| 桌面应用场景 | 可运行的 Rust 示例 |
-| --- | --- |
-| 更新流量、内存和连接数 | [实时仪表盘](examples/12_desktop_dashboard.rs) |
-| 显示测速进度、确认节点切换结果 | [延迟测速](examples/10_delay_progress.rs) · [切换节点](examples/13_select_proxy.rs) |
-| 查看规则和活跃连接 | [路由规则](examples/09_routing.rs) · [筛选连接](examples/06_connection_queries.rs) |
-| 管理应用自己的文件与进程（`local`） | [配置编辑器](examples/15_profile_editor.rs) · [自带内核](examples/11_bundled_kernel.rs) |
-
-设置 `MIHOMO_CONTROLLER` 后，在本仓库根目录执行 `cargo run --locked -p mihound --example 12_desktop_dashboard`。完整的方法和功能见 [2.3.0 API 文档](https://docs.rs/mihound/2.3.0/mihound/)。
-
 ## 从 mihomo-rs 迁移
+
+### Rust 应用
+
+现有应用可以继续使用 [mihomo-rs 2.2.1](https://crates.io/crates/mihomo-rs/2.2.1)，旧 Git 依赖请固定到 `v2.2.1`。迁移时将依赖替换为 [`mihound`](#rust-sdk)，把 `mihomo_rs::` 导入路径改为 `mihound::`。
+
+- 通过 `MihomoClient` 访问控制器。例如，调用 `client.get_proxies().await?` 可以获取策略组及其成员。
+- 管理本地内核时启用 `local`，通过 `MihomoHome` 实例调用 `home.profiles()`、`home.versions()` 和 `home.service()`。
 
 ### CLI 和 Homebrew
 
@@ -207,8 +222,4 @@ mihound config current
 
 自动下载脚本应将[旧版安装包](https://github.com/DINGDANGMAOUP/mihound/releases/tag/v2.2.1)固定到 `releases/download/v2.2.1/<原文件名>`。切换时一起更新标签（`cli-v2.3.0`）和文件名（`mihound-*`）。
 
-### Rust 应用
-
-现有应用可以继续使用 [mihomo-rs 2.2.1](https://crates.io/crates/mihomo-rs/2.2.1)，旧 Git 依赖请固定到 `v2.2.1`。迁移时将依赖替换为 [`mihound`](#rust-sdk)，把 `mihomo_rs::` 导入路径改为 `mihound::`。还需调整 API 调用。实时操作通过 `MihomoClient` 完成。本地管理需启用 `local`，通过 `MihomoHome` 实例调用 `home.profiles()`、`home.versions()` 和 `home.service()`。
-
-[迁移公告](https://github.com/DINGDANGMAOUP/mihound/issues/205) · [原版 2.2.1 中文说明](https://github.com/DINGDANGMAOUP/mihound/blob/v2.2.1/README_CN.md) · [MIT 许可证](LICENSE)
+[迁移公告](https://github.com/DINGDANGMAOUP/mihound/issues/205) · [原版 2.2.1 中文说明](https://github.com/DINGDANGMAOUP/mihound/blob/v2.2.1/README_CN.md) · [MIT 许可证](https://github.com/DINGDANGMAOUP/mihound/blob/main/LICENSE)

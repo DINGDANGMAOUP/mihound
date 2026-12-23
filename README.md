@@ -1,16 +1,102 @@
 # MiHound · Rust SDK and CLI for mihomo
 
-English · [简体中文](README_CN.md)
+English · [简体中文](https://github.com/DINGDANGMAOUP/mihound/blob/main/README_CN.md)
 
-MiHound **2.3.0** (formerly **mihomo-rs**) manages [mihomo (Clash.Meta)](https://wiki.metacubex.one/en/) proxy services. Use the **CLI** to run a local core or control an existing one from your terminal. Use the **Rust SDK** to build a desktop GUI with proxy selection, live traffic and connection management.
+**MiHound** (formerly **mihomo-rs**) manages [mihomo (Clash.Meta)](https://wiki.metacubex.one/en/) proxy services. Build a desktop GUI with the **Rust SDK**, or use the **CLI** to switch proxies, measure latency and inspect live connections from your terminal.
 
-[![CLI release](https://img.shields.io/github/v/release/DINGDANGMAOUP/mihound?label=CLI)](https://github.com/DINGDANGMAOUP/mihound/releases/latest)
 [![Rust SDK on crates.io](https://img.shields.io/crates/v/mihound.svg?label=Rust%20SDK)](https://crates.io/crates/mihound)
 [![API docs](https://docs.rs/mihound/badge.svg)](https://docs.rs/mihound/)
+[![CLI release](https://img.shields.io/github/v/release/DINGDANGMAOUP/mihound?label=CLI)](https://github.com/DINGDANGMAOUP/mihound/releases/latest)
 [![CI](https://github.com/DINGDANGMAOUP/mihound/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DINGDANGMAOUP/mihound/actions/workflows/ci.yml)
-[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/DINGDANGMAOUP/mihound/blob/main/LICENSE)
 
-[Install the CLI](#install-the-cli) · [Control mihomo](#control-mihomo) · [Rust SDK](#rust-sdk) · [Migrate from mihomo-rs](#migrate-from-mihomo-rs)
+[Rust SDK](#rust-sdk) · [Install the CLI](#install-the-cli) · [Control mihomo](#control-mihomo) · [Migrate from mihomo-rs](#migrate-from-mihomo-rs)
+
+The SDK and CLI ship independently. This guide covers [Rust SDK 2.3.1 on crates.io](https://crates.io/crates/mihound/2.3.1) and [CLI 2.3.0 on Homebrew](https://github.com/DINGDANGMAOUP/homebrew-mihound).
+
+## Rust SDK
+
+### Connect to a mihomo controller
+
+The SDK connects to a running mihomo instance over HTTP and WebSocket. The CLI is optional. If you need a core for local development, [start one with the CLI](#start-a-local-core).
+
+In a Rust binary project, add the following dependencies to `Cargo.toml`.
+
+```toml
+[dependencies]
+mihound = "2.3.1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+Put this in `src/main.rs` to load the core version and proxy groups concurrently. Each row shows a group and its current selection.
+
+```rust
+use mihound::{MihomoClient, Result};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let client = MihomoClient::from_env()?;
+    let (version, proxies) = tokio::try_join!(client.get_version(), client.get_proxies())?;
+
+    println!("mihomo {}", version.version);
+    for group in proxies.groups() {
+        println!("{} -> {}", group.name, group.now.unwrap_or("-"));
+    }
+    Ok(())
+}
+```
+
+Set `MIHOMO_CONTROLLER` to the control API address from `external-controller`. Use your own port if it differs from `9090`. If the controller requires authentication, supply `MIHOMO_SECRET` through your secret manager.
+
+```sh
+MIHOMO_CONTROLLER=http://127.0.0.1:9090 cargo run
+```
+
+Reuse the client across views. If your app already has the connection details, [`MihomoClient::new(endpoint, secret)`](https://docs.rs/mihound/2.3.1/mihound/core/struct.MihomoClient.html#method.new) accepts an HTTP(S) URL, Unix socket or Windows named pipe.
+
+### Manage a local core from a desktop GUI
+
+Enable `local` to manage YAML profiles, core versions and processes. Keep Tokio and replace the `mihound` dependency in `Cargo.toml`.
+
+```toml
+mihound = { version = "2.3.1", features = ["local"] }
+```
+
+**Attach to the CLI's service.** Replace `MihomoClient::from_env()?` in the first example with [`mihound::MihomoHome::from_env()?.client().await?`](https://docs.rs/mihound/2.3.1/mihound/struct.MihomoHome.html#method.client). This resolves the controller of the running process, even if a different profile is selected for the next start.
+
+**Run a bundled core.** Put a trusted `mihomo` executable and a `work.yaml` profile with free ports in the working directory. On Windows, use `./mihomo.exe`. This example validates the profile, starts one process and stops it on exit.
+
+```rust
+use mihound::{KernelLaunch, MihomoHome, Result};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let home = MihomoHome::at("./app-data")?;
+    let launch = KernelLaunch::new("./mihomo", "./work.yaml");
+    launch.check().await?;
+
+    let service = home.service();
+    let run = service.start_with(&launch).await?;
+    println!("mihomo PID {}", run.record.pid);
+
+    service.stop_if_current(&run.record).await?;
+    run.wait().await?;
+    Ok(())
+}
+```
+
+Keep `run` in application state while the GUI is open. If the profile enables a controller, use `run.client` for live operations. Calling `stop_if_current` on exit leaves any replacement process running.
+
+### Rust examples for desktop apps
+
+| Desktop task | Runnable Rust example |
+| --- | --- |
+| Update traffic, memory and connection counts | [Live dashboard](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/12_desktop_dashboard.rs) |
+| Measure latency and confirm a switch | [Delay progress](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/10_delay_progress.rs) · [Select a proxy](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/13_select_proxy.rs) |
+| Inspect rules and active connections | [Routing](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/09_routing.rs) · [Connection filters](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/06_connection_queries.rs) |
+| Manage app-owned files and processes (`local`) | [Profile editor](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/15_profile_editor.rs) · [Bundled core](https://github.com/DINGDANGMAOUP/mihound/blob/sdk-v2.3.1/examples/11_bundled_kernel.rs) |
+
+From the repository root, set `MIHOMO_CONTROLLER` and run `cargo run --locked -p mihound --example 12_desktop_dashboard` to see three updates. Browse the [SDK 2.3.1 API reference](https://docs.rs/mihound/2.3.1/mihound/) for the full feature set.
 
 ## Install the CLI
 
@@ -21,7 +107,7 @@ brew install dingdangmaoup/mihound/mihound
 mihound --version
 ```
 
-The [Homebrew tap](https://github.com/DINGDANGMAOUP/homebrew-mihound) installs the `mihound` command. For this release, expect `mihound 2.3.0`. To upgrade the CLI, run `brew update` followed by `brew upgrade dingdangmaoup/mihound/mihound`. The [`mihound` crate](https://crates.io/crates/mihound/2.3.0) ships the SDK separately.
+To upgrade the CLI, run `brew update` followed by `brew upgrade dingdangmaoup/mihound/mihound`. Use `mihound version update` to update the mihomo core separately.
 
 ### Prebuilt binaries
 
@@ -37,7 +123,7 @@ Choose `arm64` for Apple silicon or Linux ARM64 and `amd64` for Intel or AMD x86
 
 ## Control mihomo
 
-**Upgrading from mihomo-rs?** [Check the existing service first](#migrate-from-mihomo-rs) to avoid starting a second core. Choose either a running controller or a new local core. The commands below use a POSIX shell.
+**Upgrading from mihomo-rs?** [Check your existing service](#migrate-from-mihomo-rs) before starting another core. The following examples use a POSIX shell. Choose the setup that matches your environment.
 
 ### Connect to a running controller
 
@@ -87,7 +173,7 @@ If `mihound service status` shows `Controller: disabled`, the core can still for
 
 ### Switch proxies and inspect traffic
 
-Replace `Route` with a selectable group from `proxy groups` and `Tokyo` with one of its members. The delay probe measures latency in milliseconds and bypasses inbound routing rules.
+Replace `Route` with a selectable group shown by `proxy groups` and `Tokyo` with one of its members. The delay probe measures latency in milliseconds. It bypasses inbound routing rules.
 
 ```sh
 mihound proxy groups
@@ -107,85 +193,14 @@ mihound service traffic --count 3 --json
 
 To close one connection, copy its ID into `mihound connection close --id ID`. The traffic command emits one JSON object per sample. Use `mihound --help` to explore commands, `mihound doctor run` for diagnostics and `mihound service stop` to stop a locally managed core.
 
-## Rust SDK
-
-### Read a running controller
-
-In a new Rust binary project, use this `[dependencies]` section in `Cargo.toml`. The SDK includes HTTP and WebSocket support by default.
-
-```toml
-[dependencies]
-mihound = "2.3.0"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-```
-
-Put this in `src/main.rs` to fetch the core version and current proxy selections concurrently.
-
-```rust
-use mihound::{MihomoClient, Result};
-
-#[tokio::main]
-async fn main() -> Result<()> {
-    let client = MihomoClient::from_env()?;
-    let (version, proxies) = tokio::try_join!(client.get_version(), client.get_proxies())?;
-
-    println!("mihomo {}", version.version);
-    for group in proxies.groups() {
-        println!("{} -> {}", group.name, group.now.unwrap_or("-"));
-    }
-    Ok(())
-}
-```
-
-```sh
-MIHOMO_CONTROLLER=http://127.0.0.1:9090 cargo run
-```
-
-`MihomoClient::from_env()` requires `MIHOMO_CONTROLLER` and reads the optional `MIHOMO_SECRET`. Reuse the client across views. If your app already has the connection details, [`MihomoClient::new(endpoint, secret)`](https://docs.rs/mihound/2.3.0/mihound/core/struct.MihomoClient.html#method.new) accepts an HTTP(S) URL, Unix socket or Windows named pipe.
-
-### Manage a local core from a desktop app
-
-Keep Tokio and replace the `mihound` dependency with the following line to manage profiles, core versions and local processes.
-
-```toml
-mihound = { version = "2.3.0", features = ["local"] }
-```
-
-To attach to a service started by the MiHound CLI, replace `MihomoClient::from_env()?` in the first example with [`mihound::MihomoHome::from_env()?.client().await?`](https://docs.rs/mihound/2.3.0/mihound/struct.MihomoHome.html#method.client).
-
-To run your own core, put a trusted `mihomo` executable and `work.yaml` in the working directory. Use free ports and a dedicated app data directory. This example starts and stops a single process without downloading a core.
-
-```rust
-use mihound::{KernelLaunch, MihomoHome, Result};
-
-#[tokio::main]
-async fn main() -> Result<()> {
-    let home = MihomoHome::at("./app-data")?;
-    let launch = KernelLaunch::new("./mihomo", "./work.yaml");
-    launch.check().await?;
-
-    let service = home.service();
-    let run = service.start_with(&launch).await?;
-    println!("mihomo PID {}", run.record.pid);
-
-    service.stop_if_current(&run.record).await?;
-    run.wait().await?;
-    Ok(())
-}
-```
-
-In a GUI, keep `run` in app state. Use `run.client` when the profile exposes a controller. On exit, `stop_if_current` only stops the process your window started.
-
-| Desktop task | Runnable Rust example |
-| --- | --- |
-| Update traffic, memory and connection counts | [Live dashboard](examples/12_desktop_dashboard.rs) |
-| Measure latency and confirm a switch | [Delay progress](examples/10_delay_progress.rs) · [Select a proxy](examples/13_select_proxy.rs) |
-| Inspect rules and active connections | [Routing](examples/09_routing.rs) · [Connection filters](examples/06_connection_queries.rs) |
-| Manage app-owned files and processes (`local`) | [Profile editor](examples/15_profile_editor.rs) · [Bundled core](examples/11_bundled_kernel.rs) |
-
-With `MIHOMO_CONTROLLER` set, run `cargo run --locked -p mihound --example 12_desktop_dashboard` from this repository. See the [2.3.0 API reference](https://docs.rs/mihound/2.3.0/mihound/) for all methods and features.
-
 ## Migrate from mihomo-rs
+
+### Rust applications
+
+Existing apps can stay on [mihomo-rs 2.2.1](https://crates.io/crates/mihomo-rs/2.2.1). Pin old Git dependencies to `v2.2.1`. When you migrate, replace the dependency with [`mihound`](#rust-sdk) and change `mihomo_rs::` imports to `mihound::`.
+
+- For controller access, use `MihomoClient`. For example, `client.get_proxies().await?` returns the proxy groups and their members.
+- For local management, enable `local` and use `MihomoHome` to access `home.profiles()`, `home.versions()` and `home.service()`.
 
 ### CLI and Homebrew
 
@@ -207,8 +222,4 @@ mihound config current
 
 For automated downloads, pin the [old assets](https://github.com/DINGDANGMAOUP/mihound/releases/tag/v2.2.1) to `releases/download/v2.2.1/<original-filename>`. When switching, update both the tag (`cli-v2.3.0`) and filename (`mihound-*`).
 
-### Rust applications
-
-Existing apps can stay on [mihomo-rs 2.2.1](https://crates.io/crates/mihomo-rs/2.2.1). Pin old Git dependencies to `v2.2.1`. To migrate, replace the dependency with [`mihound`](#rust-sdk) and change `mihomo_rs::` imports to `mihound::`. Review the calls as well. Use `MihomoClient` for live operations. For local management, enable `local` and use `MihomoHome` to access `home.profiles()`, `home.versions()` and `home.service()`.
-
-[Migration announcement](https://github.com/DINGDANGMAOUP/mihound/issues/205) · [Original 2.2.1 README](https://github.com/DINGDANGMAOUP/mihound/blob/v2.2.1/README.md) · [MIT license](LICENSE)
+[Migration announcement](https://github.com/DINGDANGMAOUP/mihound/issues/205) · [Original 2.2.1 README](https://github.com/DINGDANGMAOUP/mihound/blob/v2.2.1/README.md) · [MIT license](https://github.com/DINGDANGMAOUP/mihound/blob/main/LICENSE)
