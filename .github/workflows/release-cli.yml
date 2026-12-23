@@ -184,7 +184,7 @@ jobs:
             exit 1
           }
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "MiHound CLI $GITHUB_REF_NAME" --notes-file notes.md
+            --title "MiHound CLI ${GITHUB_REF_NAME#cli-v}" --notes-file notes.md
 
   homebrew:
     needs: [tag, verify, release]
