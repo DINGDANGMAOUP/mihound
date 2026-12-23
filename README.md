@@ -2,25 +2,25 @@
 
 English · [简体中文](https://github.com/DINGDANGMAOUP/mihound/blob/main/README_CN.md)
 
-**MiHound** (formerly **mihomo-rs**) manages [mihomo (Clash.Meta)](https://wiki.metacubex.one/en/) proxy services. Build a desktop GUI with the **Rust SDK**, or use the **CLI** to switch proxies, measure latency and inspect live connections from your terminal.
+**MiHound** (formerly **mihomo-rs**) manages [mihomo (Clash.Meta)](https://wiki.metacubex.one/en/) proxy services. Use the **Rust SDK** to integrate the mihomo controller API into a desktop GUI, or use the **CLI** to switch proxies, measure latency and inspect live connections from your terminal.
 
 [![Rust SDK on crates.io](https://img.shields.io/crates/v/mihound.svg?label=Rust%20SDK)](https://crates.io/crates/mihound)
 [![API docs](https://docs.rs/mihound/badge.svg)](https://docs.rs/mihound/)
-[![CLI release](https://img.shields.io/github/v/release/DINGDANGMAOUP/mihound?label=CLI)](https://github.com/DINGDANGMAOUP/mihound/releases/latest)
+[![CLI release](https://img.shields.io/github/v/release/DINGDANGMAOUP/mihound?filter=cli-v%2A&label=GitHub)](https://github.com/DINGDANGMAOUP/mihound/releases/latest)
 [![CI](https://github.com/DINGDANGMAOUP/mihound/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DINGDANGMAOUP/mihound/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/DINGDANGMAOUP/mihound/blob/main/LICENSE)
 
-[Rust SDK](#rust-sdk) · [Install the CLI](#install-the-cli) · [Control mihomo](#control-mihomo) · [Migrate from mihomo-rs](#migrate-from-mihomo-rs)
+[Rust SDK](https://github.com/DINGDANGMAOUP/mihound#rust-sdk) · [Install the CLI](https://github.com/DINGDANGMAOUP/mihound#install-the-cli) · [Control mihomo](https://github.com/DINGDANGMAOUP/mihound#control-mihomo) · [Migrate from mihomo-rs](https://github.com/DINGDANGMAOUP/mihound#migrate-from-mihomo-rs)
 
-The SDK and CLI ship independently. This guide covers [Rust SDK 2.3.1 on crates.io](https://crates.io/crates/mihound/2.3.1) and [CLI 2.3.0 on Homebrew](https://github.com/DINGDANGMAOUP/homebrew-mihound).
+The SDK and CLI ship independently. [Rust SDK 2.3.1](https://crates.io/crates/mihound/2.3.1) adds the missing README on crates.io. [MiHound CLI 2.3.0](https://github.com/DINGDANGMAOUP/homebrew-mihound) is still current. If you already have the CLI, you can keep it.
 
 ## Rust SDK
 
 ### Connect to a mihomo controller
 
-The SDK connects to a running mihomo instance over HTTP and WebSocket. The CLI is optional. If you need a core for local development, [start one with the CLI](#start-a-local-core).
+The SDK connects to a running mihomo instance over HTTP and WebSocket. The CLI is optional. If you need a core for local development, [start one with the CLI](https://github.com/DINGDANGMAOUP/mihound#start-a-local-core).
 
-In a Rust binary project, add the following dependencies to `Cargo.toml`.
+Run `cargo add mihound@2.3.1` in an existing Tokio app. For a new Rust binary, add both dependencies to `Cargo.toml`.
 
 ```toml
 [dependencies]
@@ -100,7 +100,11 @@ From the repository root, set `MIHOMO_CONTROLLER` and run `cargo run --locked -p
 
 ## Install the CLI
 
+The `mihound` crate on crates.io contains the SDK only. Choose **one** installation method for the `mihound` command. The mihomo core is installed separately.
+
 ### Homebrew
+
+On macOS or Linux, install from the [MiHound tap](https://github.com/DINGDANGMAOUP/homebrew-mihound).
 
 ```sh
 brew install dingdangmaoup/mihound/mihound
@@ -119,11 +123,20 @@ Choose `arm64` for Apple silicon or Linux ARM64 and `amd64` for Intel or AMD x86
 - **Linux** · `sha256sum -c mihound-linux-amd64.tar.gz.sha256`
 - **Windows x64** · Compare `Get-FileHash .\mihound-windows-amd64.exe.zip` in PowerShell with the SHA-256 file.
 
-**From source** · Check out `cli-v2.3.0` and run `cargo install --locked --path cli` at the repository root with Rust 1.95 or later.
+### From source with Cargo
+
+With Rust 1.95 or later, install the CLI directly from its Git tag.
+
+```sh
+cargo install --git https://github.com/DINGDANGMAOUP/mihound.git --tag cli-v2.3.0 --locked mihound-cli
+mihound --version
+```
+
+If you already checked out `cli-v2.3.0`, run `cargo install --locked --path cli` from the repository root.
 
 ## Control mihomo
 
-**Upgrading from mihomo-rs?** [Check your existing service](#migrate-from-mihomo-rs) before starting another core. The following examples use a POSIX shell. Choose the setup that matches your environment.
+**Upgrading from mihomo-rs?** [Check your existing service](https://github.com/DINGDANGMAOUP/mihound#migrate-from-mihomo-rs) before starting another core. The following examples use a POSIX shell. Choose the setup that matches your environment.
 
 ### Connect to a running controller
 
@@ -151,10 +164,12 @@ mihound version update &&
   mihound service info
 ```
 
-The CLI checks `--controller` first, then `MIHOMO_CONTROLLER`, then the local service. Clearing the variables here directs live queries to the local core.
+The CLI checks `--controller` first, then `MIHOMO_CONTROLLER`, then the local service. Clearing the variables here directs live queries to the local core. `service status` always checks the local process record. Use `service info` to query the controller.
 
-- `mihound version update` downloads and selects the latest stable **mihomo core** for the next start. If GitHub rate-limits downloads, use `mihound version list` and `mihound version use VERSION` to select an installed core, or retry after the indicated wait.
+- `mihound version update` downloads and selects the latest stable **mihomo core** for the next start. If GitHub rate-limits downloads, wait for the retry time or run `mihound version list` and `mihound version use VERSION` to select an installed core.
 - On first start in an empty data directory, MiHound creates a basic profile with HTTP on `7890` and SOCKS on `7891`. `service status` shows the local PID and controller address. `service info` reads live settings.
+
+**Offline setup.** Run `mihound config path --json` and locate `home`. Put a verified, unpacked [mihomo binary](https://github.com/MetaCubeX/mihomo/releases) at `<home>/versions/<tag>/mihomo` (`mihomo.exe` on Windows). On macOS and Linux, make it executable. For example, for `v1.19.35` run `mihound version use v1.19.35`, then `mihound service start`.
 
 ### Import a mihomo profile
 
@@ -197,14 +212,14 @@ To close one connection, copy its ID into `mihound connection close --id ID`. Th
 
 ### Rust applications
 
-Existing apps can stay on [mihomo-rs 2.2.1](https://crates.io/crates/mihomo-rs/2.2.1). Pin old Git dependencies to `v2.2.1`. When you migrate, replace the dependency with [`mihound`](#rust-sdk) and change `mihomo_rs::` imports to `mihound::`.
+Existing apps can stay on [mihomo-rs 2.2.1](https://crates.io/crates/mihomo-rs/2.2.1). Pin old Git dependencies to `v2.2.1`. When you migrate, replace the dependency with [`mihound`](https://github.com/DINGDANGMAOUP/mihound#rust-sdk) and change `mihomo_rs::` imports to `mihound::`. The API also changed.
 
 - For controller access, use `MihomoClient`. For example, `client.get_proxies().await?` returns the proxy groups and their members.
 - For local management, enable `local` and use `MihomoHome` to access `home.profiles()`, `home.versions()` and `home.service()`.
 
 ### CLI and Homebrew
 
-Keep `mihomo-rs` installed while you [install MiHound](#install-the-cli) alongside it. The old Homebrew formula stays on 2.2.1. If you used `cargo install mihomo-rs`, switch to Homebrew or a CLI archive. The `mihound` crate is a library.
+Keep `mihomo-rs` while you [install MiHound](https://github.com/DINGDANGMAOUP/mihound#install-the-cli) alongside it. The [old Homebrew formula](https://github.com/DINGDANGMAOUP/homebrew-mihomo-rs) stays on 2.2.1. `brew upgrade mihomo-rs` cannot switch formulas. If both are installed with Homebrew, check them with `brew list --versions mihomo-rs mihound`. If you used `cargo install mihomo-rs`, use the [Git installation command](https://github.com/DINGDANGMAOUP/mihound#from-source-with-cargo) above.
 
 Before starting a core, inspect the data directory, running process and selections for the next start.
 
@@ -217,9 +232,13 @@ mihound config current
 
 1. **Back up the data.** Check the `home` and `path` fields. `MIHOMO_HOME` explicitly selects the data directory. Otherwise MiHound prefers `~/.config/mihound` and reuses `~/.config/mihomo-rs` when only the old directory exists. No files are moved. `MIHOMO_CONFIGS_DIR` overrides just the profile directory.
 2. **Choose the right directory.** If both exist and you want the old one, run `export MIHOMO_HOME="$HOME/.config/mihomo-rs"` and repeat the checks. Set the same variable in your startup job.
-3. **Take over a running service.** If status shows `Legacy`, use [an explicit controller](#connect-to-a-running-controller) for live queries. Run `mihound config check` and pause any automatic relaunch of the old command. Allow a brief interruption for `mihound service restart`. Omit `--current` on the first takeover.
+3. **Take over a running service.** If status shows `Legacy`, use [an explicit controller](https://github.com/DINGDANGMAOUP/mihound#connect-to-a-running-controller) for live queries. Run `mihound config check` and pause any automatic relaunch of the old command. Allow a brief interruption for `mihound service restart`. Omit `--current` on the first takeover.
 4. **Switch scripts and startup jobs.** Clear any controller overrides with `unset MIHOMO_CONTROLLER MIHOMO_SECRET`. Check `mihound service status` and `mihound service info`. Keep only one supervisor active. Remove the old command once all callers use `mihound`.
 
-For automated downloads, pin the [old assets](https://github.com/DINGDANGMAOUP/mihound/releases/tag/v2.2.1) to `releases/download/v2.2.1/<original-filename>`. When switching, update both the tag (`cli-v2.3.0`) and filename (`mihound-*`).
+### Git remotes and automated downloads
+
+If `origin` points to the old upstream repository over HTTPS, run `git remote set-url origin https://github.com/DINGDANGMAOUP/mihound.git`. Keep your fork's URL if you use one.
+
+Pin [old assets](https://github.com/DINGDANGMAOUP/mihound/releases/tag/v2.2.1) to `releases/download/v2.2.1/<original-filename>`. When switching, update both the tag (`cli-v2.3.0`) and filename (`mihound-*`). Tags starting with `sdk-v` identify Rust sources and have no CLI downloads.
 
 [Migration announcement](https://github.com/DINGDANGMAOUP/mihound/issues/205) · [Original 2.2.1 README](https://github.com/DINGDANGMAOUP/mihound/blob/v2.2.1/README.md) · [MIT license](https://github.com/DINGDANGMAOUP/mihound/blob/main/LICENSE)

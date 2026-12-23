@@ -2,17 +2,17 @@
 
 [English](https://github.com/DINGDANGMAOUP/mihound/blob/main/README.md) · 简体中文
 
-**MiHound**（原 **mihomo-rs**）用于管理和控制 [mihomo（Clash.Meta）](https://wiki.metacubex.one/) 代理服务。用 **Rust SDK** 开发桌面 GUI，把节点选择、实时流量和连接管理集成到应用中。用 **CLI** 在终端切换节点、测量延迟和排查连接。
+**MiHound**（原 **mihomo-rs**）用于管理和控制 [mihomo（Clash.Meta）](https://wiki.metacubex.one/) 代理服务。用 **Rust SDK** 将 mihomo 控制器 API 集成到桌面 GUI 中，展示节点、实时流量和连接。用 **CLI** 在终端切换节点、测量延迟和排查连接。
 
 [![Rust SDK on crates.io](https://img.shields.io/crates/v/mihound.svg?label=Rust%20SDK)](https://crates.io/crates/mihound)
 [![API docs](https://docs.rs/mihound/badge.svg)](https://docs.rs/mihound/)
-[![CLI release](https://img.shields.io/github/v/release/DINGDANGMAOUP/mihound?label=CLI)](https://github.com/DINGDANGMAOUP/mihound/releases/latest)
+[![CLI release](https://img.shields.io/github/v/release/DINGDANGMAOUP/mihound?filter=cli-v%2A&label=GitHub)](https://github.com/DINGDANGMAOUP/mihound/releases/latest)
 [![CI](https://github.com/DINGDANGMAOUP/mihound/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DINGDANGMAOUP/mihound/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/DINGDANGMAOUP/mihound/blob/main/LICENSE)
 
 [Rust SDK](#rust-sdk) · [安装 CLI](#安装-cli) · [管理 mihomo](#管理-mihomo) · [从 mihomo-rs 迁移](#从-mihomo-rs-迁移)
 
-SDK 和 CLI 独立发布。本文介绍 [crates.io 上的 Rust SDK 2.3.1](https://crates.io/crates/mihound/2.3.1) 和 [Homebrew 上的 CLI 2.3.0](https://github.com/DINGDANGMAOUP/homebrew-mihound)。
+SDK 和 CLI 独立发布。[Rust SDK 2.3.1](https://crates.io/crates/mihound/2.3.1) 补齐了 crates.io 缺失的 README。[MiHound CLI 2.3.0](https://github.com/DINGDANGMAOUP/homebrew-mihound) 仍是当前版本，已经安装的用户无需重装。
 
 ## Rust SDK
 
@@ -20,7 +20,7 @@ SDK 和 CLI 独立发布。本文介绍 [crates.io 上的 Rust SDK 2.3.1](https:
 
 SDK 默认通过 HTTP 和 WebSocket 连接正在运行的 mihomo，无需安装 MiHound CLI。如果本地开发还没有可用的内核，可以先[用 CLI 启动一个](#启动本地内核)。
 
-在 Rust 二进制项目的 `Cargo.toml` 中添加以下依赖。
+已有 Tokio 应用可以运行 `cargo add mihound@2.3.1`。新建 Rust 二进制项目时，在 `Cargo.toml` 中添加这两个依赖。
 
 ```toml
 [dependencies]
@@ -100,7 +100,11 @@ async fn main() -> Result<()> {
 
 ## 安装 CLI
 
+crates.io 上的 `mihound` 只提供 SDK。安装终端命令时，从下面三种方式中任选一种。mihomo 内核需单独安装。
+
 ### Homebrew
+
+在 macOS 或 Linux 上通过 [MiHound Tap](https://github.com/DINGDANGMAOUP/homebrew-mihound) 安装。
 
 ```sh
 brew install dingdangmaoup/mihound/mihound
@@ -119,7 +123,16 @@ Apple 芯片的 Mac 和 ARM64 Linux 选 `arm64`，Intel 或 AMD 的 x86-64 设�
 - **Linux** · `sha256sum -c mihound-linux-amd64.tar.gz.sha256`
 - **Windows x64** · 在 PowerShell 执行 `Get-FileHash .\mihound-windows-amd64.exe.zip`，将结果与校验文件中的 SHA-256 对比。
 
-**从源码安装** · 使用 Rust 1.95 或更高版本，检出 `cli-v2.3.0` 后在仓库根目录执行 `cargo install --locked --path cli`。
+### 使用 Cargo 从源码安装
+
+使用 Rust 1.95 或更高版本，直接从 CLI 的 Git 标签安装。
+
+```sh
+cargo install --git https://github.com/DINGDANGMAOUP/mihound.git --tag cli-v2.3.0 --locked mihound-cli
+mihound --version
+```
+
+如果已检出 `cli-v2.3.0`，也可在仓库根目录执行 `cargo install --locked --path cli`。
 
 ## 管理 mihomo
 
@@ -151,10 +164,12 @@ mihound version update &&
   mihound service info
 ```
 
-CLI 查询实时数据时，优先使用 `--controller`，其次是 `MIHOMO_CONTROLLER`，最后才是本地托管的服务。这里先清除环境变量，确保查询的是本地内核。
+CLI 查询实时数据时，优先使用 `--controller`，其次是 `MIHOMO_CONTROLLER`，最后才是本地托管的服务。这里先清除环境变量，确保查询的是本地内核。`service status` 始终检查本地进程记录，查询控制器请用 `service info`。
 
 - `mihound version update` 下载最新稳定版 **mihomo 内核**，供下次启动使用。如果 GitHub 限流，可用 `mihound version list` 查看已安装的版本，再用 `mihound version use VERSION` 选用其中一个，或按提示等待后重试。
 - 在空数据目录首次启动时，MiHound 会创建基础配置，HTTP 端口为 `7890`，SOCKS 端口为 `7891`。用 `service status` 查看本地进程和控制器地址，用 `service info` 查询实际运行参数。
+
+**离线安装。** 用 `mihound config path --json` 确认 `home` 目录。将已校验、解压的 [mihomo 内核](https://github.com/MetaCubeX/mihomo/releases) 放到 `<home>/versions/<版本标签>/mihomo`，Windows 下文件名为 `mihomo.exe`。macOS 和 Linux 下需赋予执行权限。以 `v1.19.35` 为例，执行 `mihound version use v1.19.35` 选用该版本，再执行 `mihound service start`。
 
 ### 导入 mihomo 配置
 
@@ -197,14 +212,14 @@ mihound service traffic --count 3 --json
 
 ### Rust 应用
 
-现有应用可以继续使用 [mihomo-rs 2.2.1](https://crates.io/crates/mihomo-rs/2.2.1)，旧 Git 依赖请固定到 `v2.2.1`。迁移时将依赖替换为 [`mihound`](#rust-sdk)，把 `mihomo_rs::` 导入路径改为 `mihound::`。
+现有应用可以继续使用 [mihomo-rs 2.2.1](https://crates.io/crates/mihomo-rs/2.2.1)，旧 Git 依赖请固定到 `v2.2.1`。迁移时将依赖替换为 [`mihound`](#rust-sdk)，把 `mihomo_rs::` 导入路径改为 `mihound::`，并调整相应的 API 调用。
 
 - 通过 `MihomoClient` 访问控制器。例如，调用 `client.get_proxies().await?` 可以获取策略组及其成员。
 - 管理本地内核时启用 `local`，通过 `MihomoHome` 实例调用 `home.profiles()`、`home.versions()` 和 `home.service()`。
 
 ### CLI 和 Homebrew
 
-先保留 `mihomo-rs`，按[安装步骤](#安装-cli)装好 MiHound。旧 Homebrew 配方停留在 2.2.1。之前通过 `cargo install mihomo-rs` 安装的用户可改用 Homebrew 或 CLI 压缩包。crates.io 上的 `mihound` 只提供 SDK。
+先保留 `mihomo-rs`，按[安装步骤](#安装-cli)装好 MiHound。[旧 Homebrew 配方](https://github.com/DINGDANGMAOUP/homebrew-mihomo-rs)停留在 2.2.1，`brew upgrade mihomo-rs` 不会切换到新配方。两个命令都通过 Homebrew 安装时，可用 `brew list --versions mihomo-rs mihound` 核对版本。之前用 `cargo install mihomo-rs` 安装的用户可以[从 Git 标签安装](#使用-cargo-从源码安装)。
 
 启动前先确认数据目录、运行中的进程和下次启动的版本与配置。
 
@@ -220,6 +235,10 @@ mihound config current
 3. **接管旧服务。** 如果状态显示 `Legacy`，可先[指定控制器](#连接已有控制器)查询实时信息。用 `mihound config check` 校验已选配置，暂停会自动拉起旧命令的任务。在允许短暂中断时执行 `mihound service restart`，首次接管时不要加 `--current`。
 4. **切换脚本和启动项。** 执行 `unset MIHOMO_CONTROLLER MIHOMO_SECRET` 清除临时连接设置，再用 `mihound service status` 和 `mihound service info` 确认本地服务正常。同一时间只让一个程序管理内核。等脚本和启动项都改用 `mihound` 后，再移除旧命令。
 
-自动下载脚本应将[旧版安装包](https://github.com/DINGDANGMAOUP/mihound/releases/tag/v2.2.1)固定到 `releases/download/v2.2.1/<原文件名>`。切换时一起更新标签（`cli-v2.3.0`）和文件名（`mihound-*`）。
+### Git 远程地址与自动下载
+
+如果 `origin` 使用旧主仓库的 HTTPS 地址，执行 `git remote set-url origin https://github.com/DINGDANGMAOUP/mihound.git`。如果指向自己的 Fork，保留原地址。
+
+自动下载脚本应将[旧版安装包](https://github.com/DINGDANGMAOUP/mihound/releases/tag/v2.2.1)固定到 `releases/download/v2.2.1/<原文件名>`。切换时一起更新标签（`cli-v2.3.0`）和文件名（`mihound-*`）。`sdk-v` 开头的标签对应 Rust 源码，不提供 CLI 下载。
 
 [迁移公告](https://github.com/DINGDANGMAOUP/mihound/issues/205) · [原版 2.2.1 中文说明](https://github.com/DINGDANGMAOUP/mihound/blob/v2.2.1/README_CN.md) · [MIT 许可证](https://github.com/DINGDANGMAOUP/mihound/blob/main/LICENSE)

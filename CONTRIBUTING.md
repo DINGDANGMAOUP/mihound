@@ -1,109 +1,44 @@
-# Contributing to mihomo-rs
+# Contributing to MiHound
 
-This project follows an agile, incremental workflow: small PRs, quick feedback, and verifiable steps.
+MiHound has two entry points. The [Rust SDK](https://crates.io/crates/mihound) lets applications integrate mihomo. The [CLI](cli/) uses that SDK to manage mihomo from a terminal.
 
-## Principles
+## Build from source
 
-- Keep changes small and focused.
-- Prefer iterative delivery over large one-shot refactors.
-- Ensure each step is buildable and testable.
-- Update docs/examples together with behavior changes.
+Use stable Rust with rustfmt and Clippy. From a fresh checkout, build both packages and inspect the CLI.
 
-## Development Setup
-
-```bash
-git clone https://github.com/DINGDANGMAOUP/mihomo-rs.git
-cd mihomo-rs
-cargo build
-cargo test
+```sh
+git clone https://github.com/DINGDANGMAOUP/mihound.git
+cd mihound
+cargo build --locked --workspace
+cargo run --locked -p mihound-cli -- --help
 ```
 
-## Agile Contribution Flow
+The SDK defaults to controller access. Enable `local` for profile management, core downloads and process control. The CLI enables `local`, so a workspace build alone can hide an accidental feature dependency.
 
-1. Define one sprint-sized goal (single concern).
-2. Split it into 1-3 incremental commits.
-3. Validate after each increment (`fmt`, `clippy`, targeted tests).
-4. Open PR early if design/API direction needs feedback.
+## Check your change
 
-Recommended branch names:
+Run the relevant checks from the repository root. [CI](.github/workflows/ci.yml) also builds on Linux, macOS and Windows.
 
-- `feat/<topic>`
-- `fix/<topic>`
-- `refactor/<topic>`
-- `docs/<topic>`
-- `test/<topic>`
-
-## Definition of Done (Per PR)
-
-A PR is considered done when all are true:
-
-- Code compiles.
-- Tests for changed behavior exist or are updated.
-- `cargo fmt --check` passes.
-- `cargo clippy --all-targets --all-features -- -D warnings` passes.
-- `cargo test` passes.
-- User-facing changes are reflected in `README.md` and `README_CN.md` if relevant.
-
-## Commit Style
-
-Use Conventional Commits:
-
-- `feat: ...`
-- `fix: ...`
-- `refactor: ...`
-- `test: ...`
-- `docs: ...`
-- `chore: ...`
-
-Examples:
-
-- `feat: add close-by-process command for connection management`
-- `fix: validate profile names in config subcommands`
-- `docs: refresh progressive examples section`
-
-## PR Expectations
-
-Please include:
-
-- What changed.
-- Why it changed.
-- How to verify.
-- Any compatibility or migration notes.
-
-Keep PRs reviewable:
-
-- Prefer < 400 lines when possible.
-- Separate refactor and behavior changes into different commits.
-- Avoid mixing unrelated features.
-
-## Testing Guidance
-
-Use the smallest meaningful test scope first, then full regression:
-
-```bash
-# unit/integration quick loop
-cargo test <name_fragment>
-
-# full project checks
-cargo fmt --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked -p mihound --no-default-features --lib --examples -- -D warnings
+cargo clippy --locked --workspace --all-features --lib --bins --examples -- -D warnings
+cargo check --locked -p mihound --lib --features local
 ```
 
-If adding API behavior, also add or update an example in `examples/` when practical.
+For API changes, build the docs with and without local management.
 
-## Documentation Policy
+```sh
+cargo doc --locked -p mihound --no-default-features --no-deps
+cargo doc --locked -p mihound --features local --no-deps
+```
 
-When changing command behavior, public APIs, or workflow:
+Use the [runnable examples](examples/README.md) with a disposable mihomo instance. Bind its controller to loopback, set a separate secret and choose an isolated `MIHOMO_HOME` for local changes. Record what you actually ran, then stop the processes you started.
 
-- Update `README.md` (English).
-- Update `README_CN.md` (Chinese).
-- Keep examples aligned with the actual CLI/API behavior.
+## Open a pull request
 
-## Security
+Keep changes focused. Describe the user-visible result, how you verified it and any migration impact. Update the [English](README.md) and [Chinese](README_CN.md) guides together when commands or APIs change.
 
-Do not disclose vulnerabilities in public issues. Follow [SECURITY.md](./SECURITY.md).
+The [SDK workflow](.github/workflows/release-sdk.yml) uses `sdk-v*` tags for crates.io. The [CLI workflow](.github/workflows/release-cli.yml) uses `cli-v*` tags for GitHub downloads and the [Homebrew tap](https://github.com/DINGDANGMAOUP/homebrew-mihound). Pushing a release tag can publish a version. Use the normal branch checks for contributions.
 
-## Questions
-
-Open an issue or draft PR for early discussion when uncertain about direction.
+Remove secrets, subscription URLs and private configuration before sharing output. Report vulnerabilities [privately](SECURITY.md).
